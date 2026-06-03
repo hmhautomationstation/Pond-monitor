@@ -2,6 +2,10 @@
 
 Built around Arduino Uno or clone
 
+from https://community.element14.com/challenges-projects/design-challenges/just-encase/b/blog/posts/blog-12---wrap-up-conclusions-next-steps-lessons-and-more
+
+Need to add code for automatic feeder, print one as well.
+
 Hardware BOM
 
 	Grove sensor shield
