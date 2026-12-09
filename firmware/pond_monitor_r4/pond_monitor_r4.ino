@@ -1,0 +1,635 @@
+// ============================================================
+// Pond Water Quality Monitor — Arduino Uno R4 WiFi
+// Rev 5: Added 12V solenoid auto-fill valve (relay on D5),
+//         removed Grove water level sensor
+//
+// SENSORS (all Grove or Grove-to-I2C, no soldering):
+//   pH          — DFRobot SEN0169 (analog A0)
+//   Turbidity   — DFRobot SEN0189 (analog A1)
+//   TDS         — DFRobot SEN0244 (analog A2)
+//   Temperature — DFRobot KIT0021 DS18B20 (digital D2, OneWire)
+//   Flow 1      — DIGITEN G3/4" 1-60L/min (digital D3, INT1) — filter output
+//   Flow 2      — YF-S201 G1/2"  1-30L/min (digital D4, PCINT) — aerator
+//   Level       — Grove Ultrasonic Ranger (digital D6) — primary level
+//   DO          — Atlas EZO-DO (I2C 0x61, isolated carrier)
+//   NH3         — Atlas EZO-NH3 (I2C 0x70, isolated carrier)
+//   NO3         — Atlas EZO-NO3 (I2C 0x68, isolated carrier)
+//
+// OUTPUTS:
+//   Feeder      — MG996R servo on D9
+//   Fill valve  — 5V relay on D5 → 12V NC solenoid valve
+//                 Relay energised = valve open = water flowing
+//                 Relay de-energised = valve closed (failsafe)
+//
+// NETWORKING:
+//   Primary   — W5500 SPI Ethernet (MOSI D11, MISO D12,
+//               SCK D13, CS D10) via PubSubClient
+//   Failover  — R4 built-in ESP32-S3 WiFi via WiFiS3
+//   MQTT client swapped at runtime via PubSubClient::setClient()
+//
+// POWER:
+//   5V  — UCTRONICS 802.3af PoE splitter → USB-C → R4 USB-C port
+//   12V — Separate 12V wall adapter → relay NO contact → solenoid
+//         12V adapter enters enclosure via its own cable gland
+//
+// SPI PIN USAGE (W5500):
+//   D10 — CS  (chip select)
+//   D11 — MOSI
+//   D12 — MISO
+//   D13 — SCK
+//   These Grove shield ports are reserved; do not use for sensors
+//
+// FLOW SENSORS — both DIGITEN G3/4" 1-60L/min:
+//   Flow 1 (D3): filter output pipe — 1.2m integral cable
+//   Flow 2 (D4): aerator output pipe — 1.2m integral cable
+//   Both: F = 5.5 × Q(L/min) → 330 pulses/litre
+//   Single shared constant FLOW_PULSES_PER_L
+//
+// AUTO-FILL VALVE SAFETY:
+//   FILL_LOW_THRESHOLD  — level% below which fill starts
+//   FILL_HIGH_THRESHOLD — level% at which fill stops
+//   FILL_TIMEOUT_MS     — max continuous fill time before abort + alert
+//   FILL_MAX_DAILY_MS   — max cumulative fill time per 24h before alert
+//   On timeout or daily limit: valve closes, HA alerted, stays closed
+//   until manually re-enabled via pond/fill_enable MQTT command
+// ============================================================
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <SPI.h>
+#include <Ethernet.h>           // W5500 (Ethernet.h v2 supports W5500)
+#include <WiFiS3.h>             // R4 built-in ESP32-S3 WiFi
+#include <PubSubClient.h>       // MQTT — works over both transports
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <Servo.h>
+
+// ── Network credentials ──────────────────────────────────────
+byte MAC_ADDR[]          = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0x01 };
+const char MQTT_BROKER[] = "192.168.1.x";    // HA MQTT broker IP
+const int  MQTT_PORT     = 1883;
+const char MQTT_USER[]   = "YOUR_MQTT_USER";
+const char MQTT_PASS[]   = "YOUR_MQTT_PASS";
+const char MQTT_CLIENT[] = "pond_monitor";
+const char WIFI_SSID[]   = "YOUR_WIFI_SSID";
+const char WIFI_PASS_[]  = "YOUR_WIFI_PASSWORD";
+
+// ── Pin assignments ──────────────────────────────────────────
+#define PIN_ONE_WIRE     2    // DS18B20 OneWire
+#define PIN_FLOW1        3    // DIGITEN G3/4" (INT1)  — filter output
+#define PIN_FLOW2        4    // YF-S201 G1/2" (PCINT) — aerator output
+#define PIN_RELAY_VALVE  5    // 5V relay → 12V solenoid fill valve
+#define PIN_ULTRASONIC   6    // Grove Ultrasonic Ranger
+#define PIN_SERVO        9    // MG996R servo
+#define PIN_ETH_CS      10    // W5500 chip select (SPI)
+// D11 MOSI, D12 MISO, D13 SCK — used by SPI, not addressable as
+// Grove ports while W5500 is active
+
+#define PIN_PH_ANALOG    A0
+#define PIN_TURB_ANALOG  A1
+#define PIN_TDS_ANALOG   A2
+
+// ── Atlas EZO I2C addresses ──────────────────────────────────
+#define EZO_DO_ADDR     0x61
+#define EZO_NH3_ADDR    0x70
+#define EZO_NO3_ADDR    0x68
+
+// ── Timing (ms) ─────────────────────────────────────────────
+#define SENSOR_INTERVAL    10000UL
+#define FLOW_WINDOW         5000UL
+#define PUBLISH_INTERVAL   30000UL
+#define FEED_INTERVAL   43200000UL   // 12 hours
+#define NET_RETRY_MS       30000UL   // reconnect attempt interval
+
+// ── Auto-fill valve thresholds and safety limits ─────────────
+#define FILL_LOW_THRESHOLD   40.0f    // % — open valve below this
+#define FILL_HIGH_THRESHOLD  80.0f    // % — close valve above this
+#define FILL_TIMEOUT_MS     600000UL  // 10 min max continuous fill
+#define FILL_MAX_DAILY_MS  3600000UL  // 60 min max fill per 24 hours
+
+// ── Flow calibration ─────────────────────────────────────────
+// Both sensors: DIGITEN G3/4" 1-60L/min
+//   F = 5.5 * Q(L/min) → 5.5 * 60 = 330 pulses/litre
+#define FLOW_PULSES_PER_L   330.0f   // DIGITEN G3/4" (both sensors)
+
+// ── Level calibration ────────────────────────────────────────
+#define LEVEL_EMPTY_CM     80.0f   // sensor-to-surface at min level
+#define LEVEL_FULL_CM      10.0f   // sensor-to-surface at full
+
+// ── pH calibration ───────────────────────────────────────────
+#define PH_MIDPOINT_V      2.50f   // voltage at pH 7.00 — calibrate
+#define PH_SLOPE_V         0.0592f // V/pH unit at 25°C (Nernst)
+
+// ── Feeder ───────────────────────────────────────────────────
+#define SERVO_IDLE_ANGLE    0
+#define SERVO_FEED_ANGLE   90
+#define SERVO_FEED_MS     800
+
+// ── Objects ──────────────────────────────────────────────────
+OneWire           oneWire(PIN_ONE_WIRE);
+DallasTemperature tempSensor(&oneWire);
+Servo             feederServo;
+
+EthernetClient    ethClient;
+WiFiClient        wifiClient;
+PubSubClient      mqtt(ethClient);   // starts on Ethernet client
+
+// ── Sensor values ────────────────────────────────────────────
+float tempC    = 0, phValue = 7.0, doMgL  = 0;
+float turbNTU  = 0, tdsPpm  = 0,   nh3MgL = 0, no3MgL = 0;
+float flow1LPM = 0, flow2LPM = 0,  levelPct = 0;
+
+bool  feederEnabled  = true;
+bool  lastFeedOk     = false;
+bool  usingEthernet  = false;
+
+// ── Fill valve state ─────────────────────────────────────────
+bool     valveOpen        = false;   // current valve state
+bool     fillEnabled      = true;    // can be disabled via MQTT
+uint32_t valveOpenedMs    = 0;       // when valve last opened
+uint32_t dailyFillMs      = 0;       // cumulative fill time today
+uint32_t dailyResetMs     = 0;       // when daily counter last reset
+
+// ── Pulse counters ───────────────────────────────────────────
+volatile uint32_t flow1Pulses = 0;
+volatile uint32_t flow2Pulses = 0;
+
+// ── Timestamps ───────────────────────────────────────────────
+uint32_t lastSensorMs  = 0;
+uint32_t lastPublishMs = 0;
+uint32_t lastFeedMs    = 0;
+uint32_t flowStartMs   = 0;
+uint32_t lastNetRetry  = 0;
+
+// ── ISRs ─────────────────────────────────────────────────────
+void flow1ISR() { flow1Pulses++; }
+
+ISR(PCINT2_vect) {
+  if (digitalRead(PIN_FLOW2) == HIGH) flow2Pulses++;
+}
+
+// ── Grove Ultrasonic Ranger (single-pin protocol) ─────────────
+float readUltrasonicCm() {
+  pinMode(PIN_ULTRASONIC, OUTPUT);
+  digitalWrite(PIN_ULTRASONIC, LOW);  delayMicroseconds(2);
+  digitalWrite(PIN_ULTRASONIC, HIGH); delayMicroseconds(10);
+  digitalWrite(PIN_ULTRASONIC, LOW);
+  pinMode(PIN_ULTRASONIC, INPUT);
+  long dur = pulseIn(PIN_ULTRASONIC, HIGH, 30000UL);
+  return (dur == 0) ? -1 : dur * 0.0343f / 2.0f;
+}
+
+float readLevelPct() {
+  float d = readUltrasonicCm();
+  if (d < 0) return -1;
+  return constrain(
+    100.0f * (LEVEL_EMPTY_CM - d) / (LEVEL_EMPTY_CM - LEVEL_FULL_CM),
+    0.0f, 100.0f);
+}
+
+// ── Valve control ─────────────────────────────────────────────
+void openValve() {
+  if (valveOpen) return;
+  digitalWrite(PIN_RELAY_VALVE, HIGH);
+  valveOpen     = true;
+  valveOpenedMs = millis();
+  mqtt.publish("pond/fill_valve", "1");
+  Serial.println(F("Fill valve OPEN"));
+}
+
+void closeValve() {
+  if (!valveOpen) return;
+  digitalWrite(PIN_RELAY_VALVE, LOW);
+  // Accumulate fill time before clearing open time
+  dailyFillMs += millis() - valveOpenedMs;
+  valveOpen    = false;
+  mqtt.publish("pond/fill_valve", "0");
+  Serial.println(F("Fill valve CLOSED"));
+}
+
+void updateFillValve(uint32_t now) {
+  // Reset daily accumulator every 24 hours
+  if (now - dailyResetMs >= 86400000UL) {
+    dailyFillMs  = 0;
+    dailyResetMs = now;
+  }
+
+  if (!fillEnabled) {
+    closeValve();
+    return;
+  }
+
+  // Safety: timeout — valve has been open too long
+  if (valveOpen && (now - valveOpenedMs >= FILL_TIMEOUT_MS)) {
+    closeValve();
+    fillEnabled = false;   // latch off until re-enabled via MQTT
+    mqtt.publish("pond/fill_alert", "timeout");
+    mqtt.publish("pond/fill_enabled", "0");
+    Serial.println(F("FILL TIMEOUT — valve latched off, check system"));
+    return;
+  }
+
+  // Safety: daily limit exceeded
+  uint32_t projectedMs = dailyFillMs + (valveOpen ? now - valveOpenedMs : 0);
+  if (projectedMs >= FILL_MAX_DAILY_MS) {
+    closeValve();
+    fillEnabled = false;
+    mqtt.publish("pond/fill_alert", "daily_limit");
+    mqtt.publish("pond/fill_enabled", "0");
+    Serial.println(F("DAILY FILL LIMIT — valve latched off, check system"));
+    return;
+  }
+
+  // Normal level-based control
+  if (!valveOpen && levelPct > 0 && levelPct < FILL_LOW_THRESHOLD) {
+    openValve();
+  } else if (valveOpen && levelPct >= FILL_HIGH_THRESHOLD) {
+    closeValve();
+  }
+}
+
+
+
+// ── Analog sensors ────────────────────────────────────────────
+float readPH() {
+  long raw = 0;
+  for (int i = 0; i < 10; i++) { raw += analogRead(PIN_PH_ANALOG); delay(10); }
+  float v = (raw / 10.0f) * (5.0f / 1023.0f);
+  float slope = PH_SLOPE_V * (1.0f + 0.003f * (tempC - 25.0f));
+  return constrain(7.0f + (PH_MIDPOINT_V - v) / slope, 0.0f, 14.0f);
+}
+
+float readTurbidity() {
+  long raw = 0;
+  for (int i = 0; i < 10; i++) { raw += analogRead(PIN_TURB_ANALOG); delay(10); }
+  float v = (raw / 10.0f) * (5.0f / 1023.0f);
+  return max(0.0f, -1120.4f * v * v + 5742.3f * v - 4353.8f);
+}
+
+float readTDS() {
+  long raw = 0;
+  for (int i = 0; i < 10; i++) { raw += analogRead(PIN_TDS_ANALOG); delay(10); }
+  float v = (raw / 10.0f) * (5.0f / 1023.0f);
+  float cv = v / (1.0f + 0.02f * (tempC - 25.0f));
+  return max(0.0f, (133.42f * pow(cv,3) - 255.86f * pow(cv,2) + 857.39f * cv) * 0.5f);
+}
+
+// ── Atlas EZO I2C query ───────────────────────────────────────
+String ezoQuery(uint8_t addr, const char* cmd, uint16_t waitMs) {
+  Wire.beginTransmission(addr);
+  Wire.write(cmd);
+  Wire.endTransmission();
+  delay(waitMs);
+  Wire.requestFrom(addr, (uint8_t)20);
+  String r = "";
+  uint8_t code = Wire.read();
+  if (code == 1) {
+    while (Wire.available()) {
+      char c = Wire.read();
+      if (c == 0) break;
+      r += c;
+    }
+  }
+  return r;
+}
+
+void readEZOSensors() {
+  String tc = "T," + String(tempC, 1);
+  ezoQuery(EZO_DO_ADDR,  tc.c_str(), 300);
+  String ds = ezoQuery(EZO_DO_ADDR,  "R", 1000); if (ds.length()) doMgL  = ds.toFloat();
+  ezoQuery(EZO_NH3_ADDR, tc.c_str(), 300);
+  String ns = ezoQuery(EZO_NH3_ADDR, "R", 1800); if (ns.length()) nh3MgL = ns.toFloat();
+  String rs = ezoQuery(EZO_NO3_ADDR, "R", 1800); if (rs.length()) no3MgL = rs.toFloat();
+}
+
+// ── Flow rate calculation ─────────────────────────────────────
+void calculateFlowRates(uint32_t windowMs) {
+  noInterrupts();
+  uint32_t p1 = flow1Pulses; flow1Pulses = 0;
+  uint32_t p2 = flow2Pulses; flow2Pulses = 0;
+  interrupts();
+  float wm = windowMs / 60000.0f;
+  flow1LPM = (p1 / FLOW_PULSES_PER_L) / wm;   // DIGITEN G3/4" — filter
+  flow2LPM = (p2 / FLOW_PULSES_PER_L) / wm;   // DIGITEN G3/4" — aerator
+}
+
+// ── Feeder ────────────────────────────────────────────────────
+void triggerFeed() {
+  feederServo.write(SERVO_FEED_ANGLE);
+  delay(SERVO_FEED_MS);
+  feederServo.write(SERVO_IDLE_ANGLE);
+  delay(400);
+  lastFeedMs = millis();
+  lastFeedOk = true;
+}
+
+// ── Network: try Ethernet first, fall back to WiFi ───────────
+bool connectEthernet() {
+  Serial.print(F("Ethernet DHCP..."));
+  if (Ethernet.begin(MAC_ADDR, 8000) == 1) {
+    Serial.print(F(" IP: ")); Serial.println(Ethernet.localIP());
+    mqtt.setClient(ethClient);
+    usingEthernet = true;
+    return true;
+  }
+  Serial.println(F(" failed."));
+  return false;
+}
+
+bool connectWiFi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  Serial.print(F("WiFi fallback..."));
+  WiFi.begin(WIFI_SSID, WIFI_PASS_);
+  uint32_t t = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) {
+    delay(500); Serial.print('.');
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print(F(" IP: ")); Serial.println(WiFi.localIP());
+    mqtt.setClient(wifiClient);
+    usingEthernet = false;
+    return true;
+  }
+  Serial.println(F(" failed."));
+  return false;
+}
+
+bool connectNetwork() {
+  if (connectEthernet()) return true;
+  return connectWiFi();
+}
+
+bool connectMQTT() {
+  if (mqtt.connected()) return true;
+  mqtt.setServer(MQTT_BROKER, MQTT_PORT);
+  Serial.print(F("MQTT..."));
+  if (mqtt.connect(MQTT_CLIENT, MQTT_USER, MQTT_PASS)) {
+    Serial.println(F(" connected."));
+    mqtt.subscribe("pond/feed");
+    mqtt.subscribe("pond/feeder_enable");
+    mqtt.subscribe("pond/fill_enable");
+    mqtt.subscribe("pond/fill_open");
+    mqtt.subscribe("pond/fill_close");
+    return true;
+  }
+  Serial.print(F(" failed: ")); Serial.println(mqtt.state());
+  return false;
+}
+
+// ── Publish ───────────────────────────────────────────────────
+void pub(const char* topic, float val, int dec = 2) {
+  char buf[12];
+  dtostrf(val, 1, dec, buf);
+  mqtt.publish(topic, buf);
+}
+
+void publishAllSensors() {
+  if (!mqtt.connected()) return;
+  pub("pond/temperature",       tempC,    2);
+  pub("pond/ph",                phValue,  2);
+  pub("pond/dissolved_oxygen",  doMgL,    2);
+  pub("pond/turbidity",         turbNTU,  1);
+  pub("pond/tds",               tdsPpm,   0);
+  pub("pond/ammonia",           nh3MgL,   3);
+  pub("pond/nitrate",           no3MgL,   2);
+  pub("pond/flow_filter",       flow1LPM, 2);
+  pub("pond/flow_aerator",      flow2LPM, 2);
+  pub("pond/level_pct",         levelPct, 1);
+  mqtt.publish("pond/fill_valve",   valveOpen   ? "1" : "0");
+  mqtt.publish("pond/fill_enabled", fillEnabled ? "1" : "0");
+  char dfbuf[10]; ltoa(dailyFillMs / 1000UL, dfbuf, 10);
+  mqtt.publish("pond/fill_daily_secs", dfbuf);
+  mqtt.publish("pond/feeder_last_ok",  lastFeedOk ? "1" : "0");
+  mqtt.publish("pond/transport",       usingEthernet ? "ethernet" : "wifi");
+}
+
+// ── MQTT incoming callback ────────────────────────────────────
+void mqttCallback(char* topic, byte* payload, unsigned int len) {
+  String t(topic);
+  String p; for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
+  if      (t == "pond/feed")           { triggerFeed(); }
+  else if (t == "pond/feeder_enable")  { feederEnabled = (p == "1" || p == "true"); }
+  else if (t == "pond/fill_enable") {
+    fillEnabled = (p == "1" || p == "true");
+    mqtt.publish("pond/fill_enabled", fillEnabled ? "1" : "0");
+    if (!fillEnabled) closeValve();
+  }
+  else if (t == "pond/fill_open") {
+    // Manual open command — bypasses level thresholds but not safety limits
+    if (fillEnabled) openValve();
+  }
+  else if (t == "pond/fill_close") {
+    closeValve();
+  }
+}
+
+// ── Setup ────────────────────────────────────────────────────
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+
+  // R4 ADC: force 10-bit for DFRobot sensor compatibility
+  analogReadResolution(10);
+
+  // Flow sensors
+  pinMode(PIN_FLOW1, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(PIN_FLOW1), flow1ISR, RISING);
+  pinMode(PIN_FLOW2, INPUT_PULLUP);
+  PCMSK2 |= (1 << PCINT20);
+  PCICR  |= (1 << PCIE2);
+
+  // Servo
+  feederServo.attach(PIN_SERVO);
+  feederServo.write(SERVO_IDLE_ANGLE);
+
+  // Temperature
+  tempSensor.begin();
+  tempSensor.setResolution(12);
+
+  // W5500 chip select
+  pinMode(PIN_ETH_CS, OUTPUT);
+  digitalWrite(PIN_ETH_CS, HIGH);
+  Ethernet.init(PIN_ETH_CS);
+
+  // Fill valve relay — default closed (LOW = relay off = valve closed)
+  pinMode(PIN_RELAY_VALVE, OUTPUT);
+  digitalWrite(PIN_RELAY_VALVE, LOW);
+  dailyResetMs = millis();
+
+  // Timing init
+  flowStartMs   = millis();
+  lastSensorMs  = millis() - (SENSOR_INTERVAL / 2);
+  lastPublishMs = millis() - (PUBLISH_INTERVAL - 5000UL);
+  lastFeedMs    = millis() - (FEED_INTERVAL - 60000UL);
+
+  // Network + MQTT
+  mqtt.setCallback(mqttCallback);
+  connectNetwork();
+  connectMQTT();
+
+  Serial.println(F("Pond Monitor R4 ready."));
+}
+
+// ── Main loop ────────────────────────────────────────────────
+void loop() {
+  uint32_t now = millis();
+
+  // ── Network keep-alive ───────────────────────────────────
+  if (usingEthernet) {
+    Ethernet.maintain();   // renew DHCP lease if needed
+    if (Ethernet.linkStatus() == LinkOFF && now - lastNetRetry > NET_RETRY_MS) {
+      lastNetRetry = now;
+      Serial.println(F("Ethernet link lost — trying WiFi fallback"));
+      connectWiFi();
+    }
+  } else {
+    if (WiFi.status() != WL_CONNECTED && now - lastNetRetry > NET_RETRY_MS) {
+      lastNetRetry = now;
+      connectNetwork();    // try Ethernet again first, then WiFi
+    }
+  }
+  if (!mqtt.connected()) connectMQTT();
+  mqtt.loop();
+
+  // ── Flow window ──────────────────────────────────────────
+  if (now - flowStartMs >= FLOW_WINDOW) {
+    calculateFlowRates(now - flowStartMs);
+    flowStartMs = now;
+  }
+
+  // ── Sensor read cycle ────────────────────────────────────
+  if (now - lastSensorMs >= SENSOR_INTERVAL) {
+    lastSensorMs = now;
+
+    tempSensor.requestTemperatures();
+    delay(800);
+    tempC = tempSensor.getTempCByIndex(0);
+
+    phValue  = readPH();
+    turbNTU  = readTurbidity();
+    tdsPpm   = readTDS();
+    levelPct = readLevelPct();
+
+    readEZOSensors();
+
+    Serial.print(F("T="));    Serial.print(tempC,2);
+    Serial.print(F(" pH="));  Serial.print(phValue,2);
+    Serial.print(F(" DO="));  Serial.print(doMgL,2);
+    Serial.print(F(" NTU=")); Serial.print(turbNTU,1);
+    Serial.print(F(" TDS=")); Serial.print(tdsPpm,0);
+    Serial.print(F(" NH3=")); Serial.print(nh3MgL,3);
+    Serial.print(F(" NO3=")); Serial.print(no3MgL,2);
+    Serial.print(F(" F1="));  Serial.print(flow1LPM,2);
+    Serial.print(F(" F2="));  Serial.print(flow2LPM,2);
+    Serial.print(F(" Lvl=")); Serial.print(levelPct,1);
+    Serial.print(F(" Vlv=")); Serial.print(valveOpen ? "OPEN" : "CLOSED");
+    Serial.print(F(" net=")); Serial.println(usingEthernet ? "eth" : "wifi");
+  }
+
+  // ── MQTT publish ─────────────────────────────────────────
+  if (now - lastPublishMs >= PUBLISH_INTERVAL) {
+    lastPublishMs = now;
+    publishAllSensors();
+  }
+
+  // ── Auto feeder ──────────────────────────────────────────
+  if (feederEnabled && (now - lastFeedMs >= FEED_INTERVAL)) {
+    triggerFeed();
+  }
+
+  // ── Auto-fill valve ──────────────────────────────────────
+  updateFillValve(now);
+
+  delay(10);
+}
+
+// ============================================================
+// HOME ASSISTANT — configuration.yaml additions
+// ============================================================
+//   - name: "Pond Fill Valve"
+//     state_topic: "pond/fill_valve"
+//     icon: mdi:valve
+//
+//   - name: "Pond Fill Enabled"
+//     state_topic: "pond/fill_enabled"
+//     icon: mdi:water-check
+//
+//   - name: "Pond Fill Daily Seconds"
+//     state_topic: "pond/fill_daily_secs"
+//     unit_of_measurement: "s"
+//     icon: mdi:timer-water
+//
+//   - name: "Pond Fill Alert"
+//     state_topic: "pond/fill_alert"
+//     icon: mdi:water-alert
+//
+//   - name: "Pond Network Transport"
+//     state_topic: "pond/transport"
+//     icon: mdi:ethernet
+//
+// ── Valve control buttons ────────────────────────────────────
+//   button:
+//     - name: "Open Fill Valve"
+//       command_topic: "pond/fill_open"
+//       payload_press: "1"
+//       icon: mdi:valve-open
+//
+//     - name: "Close Fill Valve"
+//       command_topic: "pond/fill_close"
+//       payload_press: "1"
+//       icon: mdi:valve-closed
+//
+//   switch:
+//     - name: "Pond Auto Fill"
+//       command_topic: "pond/fill_enable"
+//       state_topic: "pond/fill_enabled"
+//       payload_on: "1"
+//       payload_off: "0"
+//       icon: mdi:water-auto
+//
+// ── Example automations ──────────────────────────────────────
+//
+//   alias: "Pond Fill Timeout Alert"
+//   trigger:
+//     platform: state
+//     entity_id: sensor.pond_fill_alert
+//     to: "timeout"
+//   action:
+//     service: notify.mobile_app
+//     data:
+//       title: "🚨 Pond Fill Timeout"
+//       message: "Fill valve ran >10 min — auto-fill disabled. Check system."
+//
+//   alias: "Pond Daily Fill Limit Alert"
+//   trigger:
+//     platform: state
+//     entity_id: sensor.pond_fill_alert
+//     to: "daily_limit"
+//   action:
+//     service: notify.mobile_app
+//     data:
+//       title: "🚨 Pond Fill Daily Limit"
+//       message: "Pond filled for >60 min today — auto-fill disabled. Check for leak."
+//
+//   alias: "Pond Ethernet Failover Alert"
+//   trigger:
+//     platform: state
+//     entity_id: sensor.pond_network_transport
+//     to: "wifi"
+//   action:
+//     service: notify.mobile_app
+//     data:
+//       title: "ℹ️ Pond Monitor: WiFi failover"
+//       message: "Pond monitor switched to WiFi — check Ethernet connection"
+// ============================================================
+
+// ============================================================
+// REQUIRED LIBRARIES (Arduino IDE Library Manager)
+// ============================================================
+// Ethernet          — built-in (supports W5500 in v2+)
+// WiFiS3            — built-in with Arduino UNO R4 Boards package
+// PubSubClient      — by Nick O'Leary (replaces ArduinoMqttClient)
+// DallasTemperature — by Miles Burton
+// OneWire           — by Jim Studt / Paul Stoffregen
+// Servo             — built-in
+// ============================================================

@@ -1,0 +1,340 @@
+Pond Water Quality Monitor — Bill of Materials (Rev 7)
+Arduino Uno R4 WiFi · Grove no-solder build · PoE + W5500 Ethernet
+================================================================
+
+CHANGES IN THIS REVISION
+──────────────────────────────────────────────────────────────────────────────────
+CHANGED:  Flow 2 reverted from YF-S201 G1/2" back to DIGITEN G3/4" — both
+          flow sensors now identical (qty 2, same SKU, 330 pulses/litre each)
+          Firmware: FLOW1/FLOW2_PULSES_PER_L collapsed to single FLOW_PULSES_PER_L
+──────────────────────────────────────────────────────────────────────────────────
+PREVIOUS REVISION
+──────────────────────────────────────────────────────────────────────────────────
+REMOVED:  Grove Water Level Sensor — superseded by auto-fill valve
+ADDED:    DIGITEN 3/4" DC 12V NC solenoid valve — auto-fills when level low
+ADDED:    5V relay module (D5) — switches 12V supply to solenoid coil
+ADDED:    G3/4" BSP to GHT garden hose adapter — connects hose to valve
+ADDED:    12V 1A DC wall adapter — independent of PoE, own cable gland
+UPDATED:  Cable gland count 11 → 13 (add 12V adapter entry + valve 2-wire
+          exit; remove water level sensor exit)
+FIRMWARE: PIN_RELAY_VALVE D5; auto-fill logic tied to ultrasonic level %;
+          fill timeout 10 min + daily limit 60 min with latch-off and HA
+          alert on either; MQTT: pond/fill_valve, pond/fill_enabled,
+          pond/fill_daily_secs, pond/fill_alert; commands: pond/fill_open,
+          pond/fill_close, pond/fill_enable; all previous changes retained
+──────────────────────────────────────────────────────────────────────────────────
+
+METHODOLOGY NOTE
+──────────────────────────────────────────────────────────────────────────────────
+Prices sourced directly from manufacturer stores (Seeed, DFRobot, Atlas
+Scientific) where possible — verified. Amazon prices cannot be confirmed
+by automated fetch (site blocks it); UNVERIFIED items show typical
+category ranges. Buy Grove/DFRobot items direct where possible.
+──────────────────────────────────────────────────────────────────────────────────
+
+MICROCONTROLLER & SHIELD
+────────────────────────────────────────────────────────────────────────────────────────────────────
+QTY  ITEM                              PRICE            SOURCE                NOTES
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   Arduino Uno R4 WiFi [ABX00087]     $27.50           store-usa.arduino.cc  Built-in ESP32-S3 WiFi
+                                        (~$30 Amazon)    Amazon: B0C8V88Z9D    (now failover only)
+
+ 1   Grove Base Shield V2.0             $3.50            seeedstudio.com       SKU 103030000. Set to 5V.
+     (SKU 103030000)                   (~$8-15 Amazon)                        NOTE: D10-D13 reserved for
+                                                                                W5500 SPI — do not connect
+                                                                                sensors to those ports
+
+NETWORKING — NEW IN THIS REVISION
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   UCTRONICS 802.3af USB-C PoE        UNVERIFIED       Amazon                REPLACES GaN charger + mains
+     splitter (B087F4QCTR)             (~$18-22)         Confirmed available   cable. Splits single Cat5e/6
+                                                          — B087F4QCTR         into 5V USB-C (→ R4) + RJ45
+                                                                                data (→ W5500). Requires
+                                                                                802.3af-compliant PoE switch
+                                                                                or injector on network side.
+                                                                                Output: 5V 2.4A USB-C, Gigabit.
+
+ 1   HiLetgo W5500 SPI Ethernet         UNVERIFIED       Amazon                Wired Ethernet primary.
+     module (B08KXM8TKJ, 2-pack)       (~$10-14 for 2)  Confirmed available   Connects to R4 via SPI jumper
+                                                          — B08KXM8TKJ         wires (no Grove cable):
+                                                                                MOSI→D11, MISO→D12,
+                                                                                SCK→D13, CS→D10, 3.3V, GND.
+                                                                                5V I/O tolerant — no level
+                                                                                shifter needed.
+                                                                                RJ45 → PoE splitter data port.
+                                                                                Buy 2-pack; keep one spare.
+
+ 1   Jumper wire set M-to-M             UNVERIFIED       Amazon                For W5500 → Grove shield
+                                        (~$6-8)                                header pins (5 wires needed:
+                                                                                MOSI, MISO, SCK, CS, GND +
+                                                                                3.3V from shield header).
+                                                                                This is the one exception to
+                                                                                the no-bare-wire rule —
+                                                                                push-fit Dupont connectors,
+                                                                                no soldering.
+
+ 1   Cat5e/Cat6 Ethernet cable          UNVERIFIED       Amazon                From PoE switch to enclosure.
+     (length to suit installation)      (~$8-15)                               Replaces both mains cable AND
+                                                                                USB-C cable from prior design.
+                                                                                One cable does everything.
+
+GROVE CONNECTIVITY
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+CABLE AUDIT (unchanged from Rev 3 except mains gland removed):
+  Standard buckled 4-pin Grove cables:
+    pH board → A0          (20cm)
+    Turbidity board → A1   (20cm)
+    TDS board → A2         (20cm)
+    DS18B20 adapter → D2   (20cm)
+    Shield I2C → hub input (20cm)
+    Ultrasonic → D6        (50cm)
+    ── 5× 20cm + 1× 50cm purchased; water level sensor ships with own 20cm ──
+
+  Grove female jumper cables (Grove JST → 2.54mm female sockets):
+    DO carrier board → hub    (1× now; up to 3× with full chemistry suite)
+
+  Grove male jumper cables (bare wire → Grove JST):
+    Flow sensor 1 → D3     (1×)
+    Flow sensor 2 → D4     (1×)
+
+  W5500 connection: Dupont jumper wires (not Grove) — see Networking above
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+QTY  ITEM                              PRICE            SOURCE                NOTES
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   Grove I2C Hub (6-Port)             $1.70            seeedstudio.com       SKU 103020272
+     (SKU 103020272)                   (~$5-10 Amazon)
+
+ 1   Grove 4-pin buckled cable          $1.99            seeedstudio.com       5 cables — covers 5× 20cm runs
+     20cm, 5-pack                      (~$5-7 Amazon)                         exactly. Buy 2 packs for spares.
+
+ 1   Grove 4-pin buckled cable          UNVERIFIED       seeedstudio.com       1 cable needed (ultrasonic)
+     50cm, 5-pack                      (~$3-6 estimate)
+
+ 1   Grove male jumper conversion       $2.00            seeedstudio.com       5-pack. 2 needed (flow sensors)
+     cable (bare wire → Grove JST)     (~$5-7 Amazon)
+
+ 1   Grove female jumper conversion     UNVERIFIED       Amazon B074MDM36N     5-pack, 30cm. 1 needed now;
+     cable (Grove JST → 2.54mm)        (~$6 estimate)                         2 spare for NH3/NO3 later
+
+WATER QUALITY SENSORS — ANALOG
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   DFRobot Gravity pH sensor PRO      $56.90           dfrobot.com           SKU SEN0169. Grove → A0.
+     Kit (SEN0169)
+
+ 1   DFRobot Gravity turbidity          $9.90            dfrobot.com           SKU SEN0189. Grove → A1.
+     sensor (SEN0189)                                                          Board dry; probe submerges.
+
+ 1   DFRobot Gravity TDS sensor         $11.80           dfrobot.com           SKU SEN0244. Grove → A2.
+     (SEN0244)
+
+ 1   DFRobot Waterproof DS18B20         $7.50            dfrobot.com           SKU KIT0021. Grove → D2.
+     Temperature Sensor Kit (KIT0021)                                          4.7kΩ pullup on PCB.
+
+WATER QUALITY SENSORS — ATLAS SCIENTIFIC
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   Atlas Scientific Dissolved         $354.99          atlas-scientific.com  Includes: EZO-DO circuit,
+     Oxygen Kit (KIT-103DX)                                                   Lab Grade DO probe, isolated
+                                                                                carrier board ISCCB-2,
+                                                                                electrolyte, calibration
+                                                                                solution pouches, syringe.
+                                                                                Saves ~$28 vs. buying separate.
+                                                                                ⚠ Probe refill: ~$60 every
+                                                                                6-12 months (DO-MEM-R).
+
+ 1   Atlas EZO-NH3 circuit (OPTIONAL)   UNVERIFIED       atlas-scientific.com  ⚠ Chronically low stock.
+                                        (~$58-65)
+
+ 1   Atlas ammonia ISE probe (OPTIONAL) UNVERIFIED       atlas-scientific.com  Buy with circuit above.
+                                        (~$85-95)
+
+ 1   Atlas EZO-NO3 circuit (OPTIONAL)   UNVERIFIED       atlas-scientific.com  ⚠ Not found on Amazon.
+                                        (~$58-65)
+
+ 1   Atlas nitrate ISE probe (OPTIONAL) UNVERIFIED       atlas-scientific.com  Buy with circuit above.
+                                        (~$85-95)
+
+ATLAS EZO CARRIER BOARDS
+────────────────────────────────────────────────────────────────────────────────────────────────────
+     DO board: included in KIT-103DX — do not order separately.
+
+ 2   Electrically Isolated EZO          $32.99 ea        atlas-scientific.com  SKU ISCCB-2. For NH3 + NO3
+     Carrier Board (ISCCB-2)            ($65.98 total)                         only. Order with circuits.
+     (OPTIONAL — order with NH3/NO3)
+
+FLOW & LEVEL SENSORS
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 2   DIGITEN G3/4" Water Flow Sensor    UNVERIFIED       Amazon                Flow 1 (D3) — FILTER OUTPUT
+     1-60L/min, 1.2m cable             (~$12-18 each)   B08F6WBB8X or        Flow 2 (D4) — AERATOR OUTPUT
+                                                          search "DIGITEN      Both G3/4" BSP thread.
+                                                          G3/4 flow sensor"    330 pulses/litre each
+                                                                                F = 5.5 × Q (L/min)
+                                                                                1.2m integral cable each
+                                                                                Hall effect, 3-wire (R/B/Y)
+                                                                                5-18V, ±2%, 1.75MPa max
+                                                                                NOT submersible — inline only
+                                                                                ⚠ Check both pipes are G3/4" BSP
+                                                                                Order qty 2 (same SKU)
+
+ 1   Grove Ultrasonic Distance          $3.99            seeedstudio.com       SKU 101020010. 50cm Grove → D6.
+     Sensor (101020010)                (~$9-12 Amazon)                        Primary continuous level sensor.
+                                                                                Removed: Grove Water Level Sensor
+                                                                                (replaced by auto-fill valve)
+
+FEEDER
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   MG996R metal gear servo            UNVERIFIED       Amazon                JR connector → Grove D9 direct.
+                                        (~$8-14)
+
+AUTO-FILL VALVE — NEW
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   DIGITEN 3/4" DC 12V NC             UNVERIFIED       Amazon                Normally closed — fails safe
+     solenoid valve                    (~$12-18)         B00YPA6XRA or        (valve closes if power lost).
+                                                          search "DIGITEN      G3/4" female BSP both ends.
+                                                          3/4 12V solenoid"    0.02–0.8 MPa, 0–100°C,
+                                                                                stainless inlet filter,
+                                                                                500,000 cycle rated.
+                                                                                Inline on garden hose fill line.
+                                                                                ⚠ Requires min. 0.02 MPa
+                                                                                (~3 PSI) to open — standard
+                                                                                hose bib pressure is fine.
+
+ 1   5V single-channel relay module     UNVERIFIED       Amazon                IN → D5 (active HIGH).
+                                        (~$5-8)                                VCC → 5V shield rail. GND → GND.
+                                                                                NO contact → 12V adapter +.
+                                                                                COM → valve + lead.
+                                                                                Valve – lead → 12V adapter –.
+                                                                                Search "5V relay module Arduino"
+
+ 1   G3/4" BSP to GHT garden hose      UNVERIFIED       Amazon                Connects standard garden hose
+     adapter (F BSP × F GHT)          (~$5-8)                                to valve BSP inlet.
+                                                                                Search "3/4 BSP to garden hose
+                                                                                female adapter"
+
+POWER — UPDATED
+────────────────────────────────────────────────────────────────────────────────────────────────────
+     5V system (R4, sensors, relay coil):
+     UCTRONICS 802.3af PoE splitter → USB-C → R4 USB-C port.
+     Single Cat5e/6 cable carries power + Ethernet data.
+
+     12V system (solenoid valve only):
+ 1   12V 1A DC wall adapter (5.5×2.1mm) UNVERIFIED      Amazon                Powers solenoid valve via relay.
+                                         (~$8-12)                              Enters enclosure via its own
+                                                                                M16 cable gland. Independent of
+                                                                                PoE — no power budget concerns.
+                                                                                Search "12V 1A DC wall adapter
+                                                                                5.5mm barrel plug"
+
+     Requires: 802.3af-compliant PoE switch or PoE injector on your
+     network. Most managed switches sold since 2015 support 802.3af.
+     If your switch does not, add a single-port PoE injector:
+     Search "802.3af PoE injector" on Amazon (~$15-20, e.g. TP-Link TL-POE150S).
+
+ENCLOSURE
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1   IP67 ABS waterproof enclosure      UNVERIFIED       Amazon (Inkbirdplus   Min. 8"×6"×4". Houses:
+     8"×6"×4" with mounting plate       (~$18-28)         or similar)          R4 + shield, W5500 module,
+                                                                                PoE splitter, relay module,
+                                                                                3 EZO carrier boards, hub.
+
+ 1   M16 cable glands — 15-pack         UNVERIFIED       Amazon                13 glands needed:
+                                        (~$12-16)                              EXITS: pH probe, turbidity
+                                                                                probe, TDS probe, DS18B20,
+                                                                                flow 1, flow 2, ultrasonic,
+                                                                                servo, DO probe, valve leads
+                                                                                (2-wire) = 11 exits
+                                                                                ENTRIES: Cat5e/6 Ethernet,
+                                                                                12V adapter cable = 2 entries
+                                                                                Total: 13 glands. 15-pack fine.
+
+ 1   M3 PCB standoff assortment         UNVERIFIED       Amazon                Mounts R4, W5500 board.
+                                        (~$6-9)
+
+ 1   Liquid-tight conduit 1/2" 6ft      UNVERIFIED       Amazon                Routes probe cables to pond.
+     with fittings                     (~$9-14)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+COST SUMMARY
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Core verified electronics (R4, shield, hub, Grove cables, DFRobot
+sensors, DS18B20, ultrasonic):
+   ~$120-130
+
+Networking additions (PoE splitter, W5500 2-pack, jumper wires,
+Cat5e cable):
+   +~$42-59 (unverified)
+
+Core unverified generics (flow sensors ×2, water level sensor, servo,
+enclosure, glands, standoffs, conduit):
+   +~$95-145
+
+CORE SYSTEM SUBTOTAL: ~$257-334
+
+Add Atlas DO Kit (KIT-103DX, verified):
+   +$354.99
+
+TOTAL WITH DO SENSING: ~$612-689
+
+Add NH3 + NO3 optional suite (stock-permitting):
+   +~$354-384
+
+TOTAL WITH FULL CHEMISTRY SUITE: ~$966-1073
+
+Note: total is higher than Rev 3 by ~$42-59 due to addition of PoE
+splitter + W5500. The GaN charger (~$16-25) is removed, so net
+addition is ~$20-40 for the PoE architecture.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+RECOMMENDED PURCHASE ORDER
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Phase 1 — Order now (all available):
+  arduino store:       Uno R4 WiFi
+  seeedstudio.com:     Grove Base Shield V2, I2C hub, Grove cables (4 packs)
+  dfrobot.com:         pH, turbidity, TDS, DS18B20 kit, ultrasonic ranger
+  atlas-scientific.com: DO Kit (KIT-103DX)
+  Amazon:              UCTRONICS PoE splitter (B087F4QCTR)
+                       HiLetgo W5500 2-pack (B08KXM8TKJ)
+                       DIGITEN G3/4" flow sensors ×2
+                       Grove water level sensor (B08FC64GPY)
+                       Jumper wires, servo, enclosure, glands, conduit
+                       Cat5e/6 cable (measure your run before ordering)
+
+Phase 2 — When Atlas restocks:
+  atlas-scientific.com: EZO-NH3 + probe + ISCCB-2 carrier board
+                        EZO-NO3 + probe + ISCCB-2 carrier board
+  No additional cable purchases needed — Grove female jumper cables
+  from Phase 1 have 2 spares for NH3/NO3 boards.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+REQUIRED ARDUINO LIBRARIES
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Ethernet          — built-in (Arduino IDE, supports W5500 in v2+)
+WiFiS3            — built-in with "Arduino UNO R4 Boards" package
+PubSubClient      — by Nick O'Leary (Library Manager) ← CHANGED
+DallasTemperature — by Miles Burton
+OneWire           — by Jim Studt / Paul Stoffregen
+Servo             — built-in
+
+NOTE: ArduinoMqttClient (used in prior revisions) is replaced by
+PubSubClient, which supports runtime client-swapping between
+EthernetClient and WiFiClient via setClient().
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+W5500 WIRING DETAIL (jumper wires, not Grove cables)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+W5500 pin → R4 / Grove shield pin:
+  MOSI    → D11  (Grove shield D11 header — do not use as Grove port)
+  MISO    → D12  (Grove shield D12 header)
+  SCK     → D13  (Grove shield D13 header)
+  SCS/CS  → D10  (Grove shield D10 header)
+  3.3V    → 3.3V header on Grove shield (W5500 core runs at 3.3V)
+  GND     → GND
+
+W5500 RJ45 → PoE splitter RJ45 data output port
+PoE splitter USB-C → R4 USB-C port (power)
+PoE splitter RJ45 input ← Cat5e/6 from 802.3af switch/injector
+
+The W5500 I/O is 5V tolerant despite its 3.3V core — no level
+shifter required. Feed it 3.3V from the shield header and connect
+SPI lines directly.
