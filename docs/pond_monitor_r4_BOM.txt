@@ -3,6 +3,12 @@ Arduino Uno R4 WiFi · Grove no-solder build · PoE + W5500 Ethernet
 ================================================================
 
 CHANGES IN THIS REVISION
+FIXED:    pH/turbidity/TDS use 3-pin Gravity connectors → Gravity-to-Grove
+          adapter cables (3×), not standard buckled Grove cables
+FIXED:    Feeder servo is FS90R continuous rotation (was MG996R); wired via
+          Grove ♂ jumper to D9 (GND/VCC/D9; D10 empty). Relay likewise on D5.
+          Grove ♂ jumper cables now 4 of the 5-pack
+──────────────────────────────────────────────────────────────────────────────────
 ──────────────────────────────────────────────────────────────────────────────────
 CHANGED:  Flow 2 reverted from YF-S201 G1/2" back to DIGITEN G3/4" — both
           flow sensors now identical (qty 2, same SKU, 330 pulses/litre each)
@@ -83,20 +89,28 @@ GROVE CONNECTIVITY
 
 CABLE AUDIT (unchanged from Rev 3 except mains gland removed):
   Standard buckled 4-pin Grove cables:
-    pH board → A0          (20cm)
-    Turbidity board → A1   (20cm)
-    TDS board → A2         (20cm)
     DS18B20 adapter → D2   (20cm)
     Shield I2C → hub input (20cm)
     Ultrasonic → D6        (50cm)
-    ── 5× 20cm + 1× 50cm purchased; water level sensor ships with own 20cm ──
+    ── 2× 20cm + 1× 50cm used; one 5-pack of each covers it ──
+
+  Gravity-to-Grove adapter cables (3-pin Gravity → 4-pin Grove):
+    pH board → A0          (3×; pH, turbidity and TDS boards all use the
+    Turbidity board → A1    3-pin Gravity connector, NOT 4-pin Grove, so
+    TDS board → A2          standard buckled cables will not fit)
 
   Grove female jumper cables (Grove JST → 2.54mm female sockets):
     DO carrier board → hub    (1× now; up to 3× with full chemistry suite)
 
   Grove male jumper cables (bare wire → Grove JST):
-    Flow sensor 1 → D3     (1×)
-    Flow sensor 2 → D4     (1×)
+    Flow sensor 1 → D3     (1×, bare leads)
+    Flow sensor 2 → D4     (1×, bare leads)
+    FS90R servo → D9       (1×; brown=GND, red=VCC, orange=signal into the
+                            GND, VCC, D9 sockets; leave D10 socket EMPTY —
+                            D10 is the W5500 chip select)
+    Relay module → D5      (1×; GND, VCC, D5 sockets to relay GND/VCC/IN;
+                            leave D6 socket empty)
+    ── 4 of the 5-pack used, 1 spare ──
 
   W5500 connection: Dupont jumper wires (not Grove) — see Networking above
 
@@ -106,13 +120,14 @@ QTY  ITEM                              PRICE            SOURCE                NO
  1   Grove I2C Hub (6-Port)             $1.70            seeedstudio.com       SKU 103020272
      (SKU 103020272)                   (~$5-10 Amazon)
 
- 1   Grove 4-pin buckled cable          $1.99            seeedstudio.com       5 cables — covers 5× 20cm runs
-     20cm, 5-pack                      (~$5-7 Amazon)                         exactly. Buy 2 packs for spares.
+ 1   Grove 4-pin buckled cable          $1.99            seeedstudio.com       5 cables — 2 needed (DS18B20,
+     20cm, 5-pack                      (~$5-7 Amazon)                         I2C hub); 3 spare.
 
  1   Grove 4-pin buckled cable          UNVERIFIED       seeedstudio.com       1 cable needed (ultrasonic)
      50cm, 5-pack                      (~$3-6 estimate)
 
- 1   Grove male jumper conversion       $2.00            seeedstudio.com       5-pack. 2 needed (flow sensors)
+ 1   Grove male jumper conversion       $2.00            seeedstudio.com       5-pack. 4 needed (2 flow,
+                                                                                servo, relay)
      cable (bare wire → Grove JST)     (~$5-7 Amazon)
 
  1   Grove female jumper conversion     UNVERIFIED       Amazon B074MDM36N     5-pack, 30cm. 1 needed now;
@@ -120,13 +135,17 @@ QTY  ITEM                              PRICE            SOURCE                NO
 
 WATER QUALITY SENSORS — ANALOG
 ────────────────────────────────────────────────────────────────────────────────────────────────────
- 1   DFRobot Gravity pH sensor PRO      $56.90           dfrobot.com           SKU SEN0169. Grove → A0.
+ 3   DFRobot Gravity-to-Grove adapter   UNVERIFIED       dfrobot.com           3-pin Gravity → 4-pin Grove.
+     cable (3-pin → 4-pin)                                                      One each for pH, turbidity, TDS.
+                                                                                Confirm part/SKU on DFRobot.
+
+ 1   DFRobot Gravity pH sensor PRO      $56.90           dfrobot.com           SKU SEN0169. Gravity→Grove → A0.
      Kit (SEN0169)
 
- 1   DFRobot Gravity turbidity          $9.90            dfrobot.com           SKU SEN0189. Grove → A1.
+ 1   DFRobot Gravity turbidity          $9.90            dfrobot.com           SKU SEN0189. Gravity→Grove → A1.
      sensor (SEN0189)                                                          Board dry; probe submerges.
 
- 1   DFRobot Gravity TDS sensor         $11.80           dfrobot.com           SKU SEN0244. Grove → A2.
+ 1   DFRobot Gravity TDS sensor         $11.80           dfrobot.com           SKU SEN0244. Gravity→Grove → A2.
      (SEN0244)
 
  1   DFRobot Waterproof DS18B20         $7.50            dfrobot.com           SKU KIT0021. Grove → D2.
@@ -184,8 +203,10 @@ FLOW & LEVEL SENSORS
 
 FEEDER
 ────────────────────────────────────────────────────────────────────────────────────────────────────
- 1   MG996R metal gear servo            UNVERIFIED       Amazon                JR connector → Grove D9 direct.
-                                        (~$8-14)
+ 1   FS90R continuous-rotation servo    UNVERIFIED       Amazon                3-pin JR (orange=signal,
+                                        (~$6-10)                               red=VCC, brown=GND). Via Grove
+                                                                                ♂ jumper cable → D9 port.
+                                                                                Spins at write(0), stops at 90.
 
 AUTO-FILL VALVE — NEW
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -200,7 +221,8 @@ AUTO-FILL VALVE — NEW
                                                                                 (~3 PSI) to open — standard
                                                                                 hose bib pressure is fine.
 
- 1   5V single-channel relay module     UNVERIFIED       Amazon                IN → D5 (active HIGH).
+ 1   5V single-channel relay module     UNVERIFIED       Amazon                IN → D5 via Grove ♂ jumper
+                                                                                (GND/VCC/D5 sockets; active HIGH).
                                         (~$5-8)                                VCC → 5V shield rail. GND → GND.
                                                                                 NO contact → 12V adapter +.
                                                                                 COM → valve + lead.

@@ -51,7 +51,7 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <text class="th" x="196" y="234">D4</text><text class="ts" x="222" y="234">flow 2 — PCINT (aerator)</text>
 <text class="th" x="196" y="252">D5</text><text class="ts" x="222" y="252">relay → solenoid fill valve</text>
 <text class="th" x="196" y="270">D6</text><text class="ts" x="222" y="270">ultrasonic ranger</text>
-<text class="th" x="196" y="288">D9</text><text class="ts" x="222" y="288">servo MG996R</text>
+<text class="th" x="196" y="288">D9</text><text class="ts" x="222" y="288">servo FS90R</text>
 <line x1="188" y1="298" x2="492" y2="298" stroke="#3b82f6" stroke-width="0.3"/>
 
 <text class="ts" x="196" y="314" style="fill:#2563eb">SPI — W5500 (Dupont jumpers)</text>
@@ -76,7 +76,7 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <text class="ts" x="85" y="124" text-anchor="middle">BNC probe to pond</text>
 <text class="ts" x="85" y="140" text-anchor="middle">board in enclosure</text>
 <line x1="156" y1="106" x2="178" y2="118" stroke="#ef4444" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
-<text class="ts" x="144" y="108" text-anchor="end" style="fill:#6b7280">20cm Grove</text>
+<text class="ts" x="144" y="108" text-anchor="end" style="fill:#6b7280">Gravity→Grove</text>
 
 <rect x="14" y="162" width="142" height="72" rx="6" class="box-coral" stroke-width="0.5"/>
 <text class="th" x="85" y="184" text-anchor="middle">Turbidity SEN0189</text>
@@ -84,14 +84,14 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <text class="ts" x="85" y="216" text-anchor="middle">board dry; probe</text>
 <text class="ts" x="85" y="232" text-anchor="middle">head submerges</text>
 <line x1="156" y1="198" x2="178" y2="136" stroke="#ef4444" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
-<text class="ts" x="144" y="164" text-anchor="end" style="fill:#6b7280">20cm Grove</text>
+<text class="ts" x="144" y="164" text-anchor="end" style="fill:#6b7280">Gravity→Grove</text>
 
 <rect x="14" y="254" width="142" height="60" rx="6" class="box-coral" stroke-width="0.5"/>
 <text class="th" x="85" y="276" text-anchor="middle">TDS SEN0244</text>
 <text class="ts" x="85" y="292" text-anchor="middle">DFRobot; 83cm probe</text>
 <text class="ts" x="85" y="308" text-anchor="middle">to pond</text>
 <line x1="156" y1="284" x2="178" y2="154" stroke="#ef4444" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
-<text class="ts" x="144" y="236" text-anchor="end" style="fill:#6b7280">20cm Grove</text>
+<text class="ts" x="144" y="236" text-anchor="end" style="fill:#6b7280">Gravity→Grove</text>
 
 <rect x="14" y="334" width="142" height="72" rx="6" class="box-amber" stroke-width="0.5"/>
 <text class="th" x="85" y="356" text-anchor="middle">DS18B20 KIT0021</text>
@@ -129,12 +129,12 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <text class="ts" x="536" y="304" style="fill:#6b7280">50cm Grove → D6</text>
 
 <rect x="524" y="394" width="142" height="72" rx="6" class="box-green" stroke-width="0.5"/>
-<text class="th" x="595" y="416" text-anchor="middle">Servo MG996R</text>
-<text class="ts" x="595" y="432" text-anchor="middle">JR connector direct</text>
-<text class="ts" x="595" y="448" text-anchor="middle">into D9 servo port</text>
-<text class="ts" x="595" y="464" text-anchor="middle">no adapter needed</text>
+<text class="th" x="595" y="416" text-anchor="middle">Servo FS90R</text>
+<text class="ts" x="595" y="432" text-anchor="middle">3-pin JR (cont. rotation)</text>
+<text class="ts" x="595" y="448" text-anchor="middle">via Grove ♂ jumper</text>
+<text class="ts" x="595" y="464" text-anchor="middle">GND·VCC·D9; D10 empty</text>
 <line x1="524" y1="430" x2="502" y2="288" stroke="#22c55e" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
-<text class="ts" x="536" y="366" style="fill:#6b7280">30cm integral lead → D9</text>
+<text class="ts" x="536" y="366" style="fill:#6b7280">Grove ♂ jumper → D9</text>
 
 <!-- ══ RELAY MODULE ══ -->
 <rect x="14" y="434" width="142" height="96" rx="6" class="box-orange" stroke-width="0.5"/>
@@ -144,7 +144,7 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <text class="ts" x="85" y="504" text-anchor="middle">GND → GND</text>
 <text class="ts" x="85" y="520" text-anchor="middle">inside enclosure</text>
 <line x1="156" y1="470" x2="178" y2="252" stroke="#f97316" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
-<text class="ts" x="144" y="366" text-anchor="end" style="fill:#6b7280">Grove cable → D5</text>
+<text class="ts" x="144" y="366" text-anchor="end" style="fill:#6b7280">Grove ♂ jumper → D5</text>
 
 <!-- ══ SOLENOID VALVE ══ -->
 <rect x="14" y="550" width="142" height="100" rx="6" class="box-orange" stroke-width="0.5"/>
@@ -215,7 +215,7 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <rect x="340" y="830" width="326" height="120" rx="6" class="box-gray" stroke-width="0.5"/>
 <text class="th" x="503" y="850" text-anchor="middle">Cable legend</text>
 <line x1="354" y1="868" x2="394" y2="868" stroke="#ef4444" stroke-width="1.5"/>
-<text class="ts" x="402" y="872">analog Grove buckled (20cm)</text>
+<text class="ts" x="402" y="872">Gravity→Grove adapter (pH/turb/TDS)</text>
 <line x1="354" y1="886" x2="394" y2="886" stroke="#f59e0b" stroke-width="1.5"/>
 <text class="ts" x="402" y="890">digital Grove buckled (20cm / 50cm)</text>
 <line x1="354" y1="904" x2="394" y2="904" stroke="#14b8a6" stroke-width="1.5"/>

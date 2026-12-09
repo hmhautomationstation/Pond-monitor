@@ -16,7 +16,7 @@
 //   NO3         — Atlas EZO-NO3 (I2C 0x68, isolated carrier)
 //
 // OUTPUTS:
-//   Feeder      — MG996R servo on D9
+//   Feeder      — FS90R continuous-rotation servo on D9 (GND/VCC/D9 sockets)
 //   Fill valve  — 5V relay on D5 → 12V NC solenoid valve
 //                 Relay energised = valve open = water flowing
 //                 Relay de-energised = valve closed (failsafe)
@@ -80,7 +80,7 @@ const char WIFI_PASS_[]  = "YOUR_WIFI_PASSWORD";
 #define PIN_FLOW2        4    // YF-S201 G1/2" (PCINT) — aerator output
 #define PIN_RELAY_VALVE  5    // 5V relay → 12V solenoid fill valve
 #define PIN_ULTRASONIC   6    // Grove Ultrasonic Ranger
-#define PIN_SERVO        9    // MG996R servo
+#define PIN_SERVO        9    // FS90R continuous-rotation servo
 #define PIN_ETH_CS      10    // W5500 chip select (SPI)
 // D11 MOSI, D12 MISO, D13 SCK — used by SPI, not addressable as
 // Grove ports while W5500 is active
@@ -121,8 +121,10 @@ const char WIFI_PASS_[]  = "YOUR_WIFI_PASSWORD";
 #define PH_SLOPE_V         0.0592f // V/pH unit at 25°C (Nernst)
 
 // ── Feeder ───────────────────────────────────────────────────
-#define SERVO_IDLE_ANGLE    0
-#define SERVO_FEED_ANGLE   90
+// FS90R is continuous rotation: 90 = stop, 0 = spin one way, 180 = other way.
+// If food is pushed the wrong way, swap SERVO_FEED_ANGLE to 180.
+#define SERVO_IDLE_ANGLE   90   // stop
+#define SERVO_FEED_ANGLE    0   // spin
 #define SERVO_FEED_MS     800
 
 // ── Objects ──────────────────────────────────────────────────
