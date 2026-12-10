@@ -65,14 +65,22 @@
 #include <Servo.h>
 
 // ── Network credentials ──────────────────────────────────────
+// WiFi and MQTT settings live in secrets.h (same folder as this sketch,
+// not committed to git). Copy secrets.h.example to secrets.h and edit it.
+#if __has_include("secrets.h")
+  #include "secrets.h"
+#else
+  #error "secrets.h not found - copy secrets.h.example to secrets.h in the sketch folder and fill it in"
+#endif
+
 byte MAC_ADDR[]          = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0x01 };
-const char MQTT_BROKER[] = "192.168.1.x";    // HA MQTT broker IP
-const int  MQTT_PORT     = 1883;
-const char MQTT_USER[]   = "YOUR_MQTT_USER";
-const char MQTT_PASS[]   = "YOUR_MQTT_PASS";
-const char MQTT_CLIENT[] = "pond_monitor";
-const char WIFI_SSID[]   = "YOUR_WIFI_SSID";
-const char WIFI_PASS_[]  = "YOUR_WIFI_PASSWORD";
+const char MQTT_BROKER[] = SECRET_MQTT_BROKER;
+const int  MQTT_PORT     = SECRET_MQTT_PORT;
+const char MQTT_USER[]   = SECRET_MQTT_USER;
+const char MQTT_PASS[]   = SECRET_MQTT_PASS;
+const char MQTT_CLIENT[] = SECRET_MQTT_CLIENT;
+const char WIFI_SSID[]   = SECRET_WIFI_SSID;
+const char WIFI_PASS_[]  = SECRET_WIFI_PASS;
 
 // ── Pin assignments ──────────────────────────────────────────
 #define PIN_ONE_WIRE     4    // DS18B20 OneWire (no interrupt needed)
@@ -372,24 +380,30 @@ bool connectEthernet() {
   Serial.println(F("[ETH] Starting Ethernet (W5500, CS=D10)"));
 #if DEBUG_NET
   Serial.print(F("[ETH] MAC ")); printMac(); Serial.println();
+#endif
+  // NOTE: the Ethernet library only probes the W5500 inside begin(), so
+  // hardwareStatus()/linkStatus() are meaningless until after it runs.
+  Serial.println(F("[ETH] Probing W5500 and requesting DHCP (8 s timeout)..."));
+  uint32_t t = millis();
+  int ok = Ethernet.begin(MAC_ADDR, 8000);
+#if DEBUG_NET
   Serial.print(F("[ETH] Hardware: "));
   switch (Ethernet.hardwareStatus()) {
-    case EthernetNoHardware: Serial.println(F("NOT DETECTED - check D10-D13 SPI wiring and W5500 3.3V/GND")); break;
-    case EthernetW5100:      Serial.println(F("W5100")); break;
-    case EthernetW5200:      Serial.println(F("W5200")); break;
-    case EthernetW5500:      Serial.println(F("W5500 detected")); break;
-    default:                 Serial.println(F("unknown")); break;
+    case EthernetNoHardware:
+      Serial.println(F("NOT DETECTED - check D10-D13 SPI wiring, W5500 3.3V + GND, CS on D10")); break;
+    case EthernetW5100: Serial.println(F("W5100")); break;
+    case EthernetW5200: Serial.println(F("W5200")); break;
+    case EthernetW5500: Serial.println(F("W5500 detected")); break;
+    default:            Serial.println(F("unknown")); break;
   }
   Serial.print(F("[ETH] Link: "));
   switch (Ethernet.linkStatus()) {
     case LinkON:  Serial.println(F("UP")); break;
     case LinkOFF: Serial.println(F("DOWN - check cable / PoE splitter data port")); break;
-    default:      Serial.println(F("unknown")); break;
+    default:      Serial.println(F("unknown (no hardware)")); break;
   }
 #endif
-  Serial.println(F("[ETH] Requesting DHCP lease (8 s timeout)..."));
-  uint32_t t = millis();
-  if (Ethernet.begin(MAC_ADDR, 8000) == 1) {
+  if (ok == 1) {
     Serial.print(F("[ETH] DHCP OK in ")); Serial.print(millis() - t); Serial.println(F(" ms"));
     Serial.print(F("[ETH] IP:      ")); Serial.println(Ethernet.localIP());
     Serial.print(F("[ETH] Gateway: ")); Serial.println(Ethernet.gatewayIP());
@@ -398,7 +412,7 @@ bool connectEthernet() {
     usingEthernet = true;
     return true;
   }
-  Serial.print(F("[ETH] DHCP FAILED after ")); Serial.print(millis() - t); Serial.println(F(" ms"));
+  Serial.print(F("[ETH] FAILED after ")); Serial.print(millis() - t); Serial.println(F(" ms"));
   return false;
 }
 
