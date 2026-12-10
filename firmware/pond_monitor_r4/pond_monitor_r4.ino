@@ -325,56 +325,167 @@ void triggerFeed() {
   lastFeedOk = true;
 }
 
+// ── Network debug helpers ────────────────────────────────────
+#define DEBUG_NET 1   // set to 0 to silence connection debug output
+#define MQTT_RETRY_MS 5000UL
+
+const __FlashStringHelper* wifiStatusName(int st) {
+  switch (st) {
+    case WL_NO_MODULE:       return F("NO_MODULE");
+    case WL_IDLE_STATUS:     return F("IDLE");
+    case WL_NO_SSID_AVAIL:   return F("NO_SSID_AVAIL (SSID not found)");
+    case WL_SCAN_COMPLETED:  return F("SCAN_COMPLETED");
+    case WL_CONNECTED:       return F("CONNECTED");
+    case WL_CONNECT_FAILED:  return F("CONNECT_FAILED");
+    case WL_CONNECTION_LOST: return F("CONNECTION_LOST");
+    case WL_DISCONNECTED:    return F("DISCONNECTED");
+    default:                 return F("UNKNOWN");
+  }
+}
+
+const __FlashStringHelper* mqttStateName(int st) {
+  switch (st) {
+    case -4: return F("CONNECTION_TIMEOUT");
+    case -3: return F("CONNECTION_LOST");
+    case -2: return F("CONNECT_FAILED (broker unreachable / port closed)");
+    case -1: return F("DISCONNECTED");
+    case 0:  return F("CONNECTED");
+    case 1:  return F("BAD_PROTOCOL");
+    case 2:  return F("BAD_CLIENT_ID");
+    case 3:  return F("UNAVAILABLE (broker refused)");
+    case 4:  return F("BAD_CREDENTIALS (user/pass)");
+    case 5:  return F("UNAUTHORIZED");
+    default: return F("UNKNOWN");
+  }
+}
+
+void printMac() {
+  for (int i = 0; i < 6; i++) {
+    if (MAC_ADDR[i] < 16) Serial.print('0');
+    Serial.print(MAC_ADDR[i], HEX);
+    if (i < 5) Serial.print(':');
+  }
+}
+
 // ── Network: try Ethernet first, fall back to WiFi ───────────
 bool connectEthernet() {
-  Serial.print(F("Ethernet DHCP..."));
+  Serial.println(F("[ETH] Starting Ethernet (W5500, CS=D10)"));
+#if DEBUG_NET
+  Serial.print(F("[ETH] MAC ")); printMac(); Serial.println();
+  Serial.print(F("[ETH] Hardware: "));
+  switch (Ethernet.hardwareStatus()) {
+    case EthernetNoHardware: Serial.println(F("NOT DETECTED - check D10-D13 SPI wiring and W5500 3.3V/GND")); break;
+    case EthernetW5100:      Serial.println(F("W5100")); break;
+    case EthernetW5200:      Serial.println(F("W5200")); break;
+    case EthernetW5500:      Serial.println(F("W5500 detected")); break;
+    default:                 Serial.println(F("unknown")); break;
+  }
+  Serial.print(F("[ETH] Link: "));
+  switch (Ethernet.linkStatus()) {
+    case LinkON:  Serial.println(F("UP")); break;
+    case LinkOFF: Serial.println(F("DOWN - check cable / PoE splitter data port")); break;
+    default:      Serial.println(F("unknown")); break;
+  }
+#endif
+  Serial.println(F("[ETH] Requesting DHCP lease (8 s timeout)..."));
+  uint32_t t = millis();
   if (Ethernet.begin(MAC_ADDR, 8000) == 1) {
-    Serial.print(F(" IP: ")); Serial.println(Ethernet.localIP());
+    Serial.print(F("[ETH] DHCP OK in ")); Serial.print(millis() - t); Serial.println(F(" ms"));
+    Serial.print(F("[ETH] IP:      ")); Serial.println(Ethernet.localIP());
+    Serial.print(F("[ETH] Gateway: ")); Serial.println(Ethernet.gatewayIP());
+    Serial.print(F("[ETH] DNS:     ")); Serial.println(Ethernet.dnsServerIP());
     mqtt.setClient(ethClient);
     usingEthernet = true;
     return true;
   }
-  Serial.println(F(" failed."));
+  Serial.print(F("[ETH] DHCP FAILED after ")); Serial.print(millis() - t); Serial.println(F(" ms"));
   return false;
 }
 
 bool connectWiFi() {
   if (WiFi.status() == WL_CONNECTED) return true;
-  Serial.print(F("WiFi fallback..."));
+  Serial.print(F("[WIFI] Connecting to SSID \""));
+  Serial.print(WIFI_SSID); Serial.println('"');
+#if DEBUG_NET
+  Serial.print(F("[WIFI] Module firmware: ")); Serial.println(WiFi.firmwareVersion());
+  Serial.print(F("[WIFI] Initial status: ")); Serial.println(wifiStatusName(WiFi.status()));
+#endif
   WiFi.begin(WIFI_SSID, WIFI_PASS_);
   uint32_t t = millis();
+  int last = -99;
   while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) {
-    delay(500); Serial.print('.');
+    int st = WiFi.status();
+    if (st != last) {
+      Serial.print(F("[WIFI] +")); Serial.print(millis() - t);
+      Serial.print(F(" ms status: ")); Serial.println(wifiStatusName(st));
+      last = st;
+    }
+    delay(250);
   }
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.print(F(" IP: ")); Serial.println(WiFi.localIP());
+    Serial.print(F("[WIFI] Connected in ")); Serial.print(millis() - t); Serial.println(F(" ms"));
+    Serial.print(F("[WIFI] IP:      ")); Serial.println(WiFi.localIP());
+    Serial.print(F("[WIFI] Gateway: ")); Serial.println(WiFi.gatewayIP());
+    Serial.print(F("[WIFI] RSSI:    ")); Serial.print(WiFi.RSSI()); Serial.println(F(" dBm"));
     mqtt.setClient(wifiClient);
     usingEthernet = false;
     return true;
   }
-  Serial.println(F(" failed."));
+  Serial.print(F("[WIFI] FAILED after 15 s, final status: "));
+  Serial.println(wifiStatusName(WiFi.status()));
   return false;
 }
 
 bool connectNetwork() {
-  if (connectEthernet()) return true;
-  return connectWiFi();
+  Serial.println(F("[NET] Connecting: Ethernet first, WiFi fallback"));
+  if (connectEthernet()) { Serial.println(F("[NET] Transport = ETHERNET")); return true; }
+  Serial.println(F("[NET] Ethernet unavailable, trying WiFi"));
+  if (connectWiFi())     { Serial.println(F("[NET] Transport = WIFI (failover)")); return true; }
+  Serial.println(F("[NET] NO NETWORK - will retry"));
+  return false;
 }
 
 bool connectMQTT() {
   if (mqtt.connected()) return true;
+  static uint32_t lastTry = 0;
+  static uint16_t attempts = 0;
+  if (attempts > 0 && millis() - lastTry < MQTT_RETRY_MS) return false;  // throttle retries
+  lastTry = millis();
+  attempts++;
+
   mqtt.setServer(MQTT_BROKER, MQTT_PORT);
-  Serial.print(F("MQTT..."));
+  Serial.print(F("[MQTT] Attempt #")); Serial.print(attempts);
+  Serial.print(F(" -> ")); Serial.print(MQTT_BROKER); Serial.print(':'); Serial.print(MQTT_PORT);
+  Serial.print(F(" via ")); Serial.print(usingEthernet ? F("ethernet") : F("wifi"));
+  Serial.print(F(" as \"")); Serial.print(MQTT_CLIENT); Serial.println('"');
+#if DEBUG_NET
+  // Raw TCP test separates "broker unreachable" from "MQTT login rejected"
+  Client& raw = usingEthernet ? (Client&)ethClient : (Client&)wifiClient;
+  Serial.print(F("[MQTT] TCP test to broker... "));
+  uint32_t tt = millis();
+  if (raw.connect(MQTT_BROKER, MQTT_PORT)) {
+    Serial.print(F("OK (")); Serial.print(millis() - tt); Serial.println(F(" ms)"));
+    raw.stop();
+  } else {
+    Serial.print(F("FAILED after ")); Serial.print(millis() - tt);
+    Serial.println(F(" ms - check broker IP/port, firewall, same subnet"));
+  }
+#endif
   if (mqtt.connect(MQTT_CLIENT, MQTT_USER, MQTT_PASS)) {
-    Serial.println(F(" connected."));
+    Serial.println(F("[MQTT] Connected"));
     mqtt.subscribe("pond/feed");
     mqtt.subscribe("pond/feeder_enable");
     mqtt.subscribe("pond/fill_enable");
     mqtt.subscribe("pond/fill_open");
     mqtt.subscribe("pond/fill_close");
+    Serial.println(F("[MQTT] Subscribed to pond/feed, feeder_enable, fill_enable, fill_open, fill_close"));
+    attempts = 0;
     return true;
   }
-  Serial.print(F(" failed: ")); Serial.println(mqtt.state());
+  int st = mqtt.state();
+  Serial.print(F("[MQTT] FAILED, state ")); Serial.print(st);
+  Serial.print(F(" = ")); Serial.println(mqttStateName(st));
+  Serial.print(F("[MQTT] Retrying in ")); Serial.print(MQTT_RETRY_MS / 1000); Serial.println(F(" s"));
   return false;
 }
 
@@ -477,19 +588,38 @@ void loop() {
 
   // ── Network keep-alive ───────────────────────────────────
   if (usingEthernet) {
-    Ethernet.maintain();   // renew DHCP lease if needed
+    int m = Ethernet.maintain();   // renew DHCP lease if needed
+    if (m == 1 || m == 3) Serial.println(F("[ETH] DHCP renew FAILED"));
+    else if (m == 2 || m == 4) {
+      Serial.print(F("[ETH] DHCP lease renewed/rebound, IP "));
+      Serial.println(Ethernet.localIP());
+    }
     if (Ethernet.linkStatus() == LinkOFF && now - lastNetRetry > NET_RETRY_MS) {
       lastNetRetry = now;
-      Serial.println(F("Ethernet link lost — trying WiFi fallback"));
+      Serial.println(F("[NET] Ethernet link lost - trying WiFi fallback"));
       connectWiFi();
     }
   } else {
     if (WiFi.status() != WL_CONNECTED && now - lastNetRetry > NET_RETRY_MS) {
       lastNetRetry = now;
+      Serial.print(F("[NET] WiFi status: "));
+      Serial.print(wifiStatusName(WiFi.status()));
+      Serial.println(F(" - re-running network connect"));
       connectNetwork();    // try Ethernet again first, then WiFi
     }
   }
-  if (!mqtt.connected()) connectMQTT();
+  static bool wasMqttUp = false;
+  bool mqttUp = mqtt.connected();
+  if (wasMqttUp && !mqttUp) {
+    Serial.print(F("[MQTT] Connection dropped, state "));
+    Serial.print(mqtt.state()); Serial.print(F(" = "));
+    Serial.println(mqttStateName(mqtt.state()));
+  }
+  wasMqttUp = mqttUp;
+  if (!mqttUp) {
+    connectMQTT();                  // throttled internally to every 5 s
+    wasMqttUp = mqtt.connected();
+  }
   mqtt.loop();
 
   // ── Flow window ──────────────────────────────────────────
