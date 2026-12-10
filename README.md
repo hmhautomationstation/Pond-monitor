@@ -39,11 +39,11 @@ Power: 5 V from a UCTRONICS 802.3af PoE splitter to the R4 USB-C port; 12 V from
 
 ## MQTT
 
-Published: `pond/temperature`, `ph`, `dissolved_oxygen`, `turbidity`, `tds`, `ammonia`, `nitrate`, `flow_filter`, `flow_aerator`, `level_pct`, `fill_valve`, `fill_enabled`, `fill_daily_secs`, `fill_alert`, `feeder_last_ok`, `transport`
+Published: `pond/temperature`, `ph`, `dissolved_oxygen`, `turbidity`, `tds`, `ammonia`, `nitrate`, `flow_filter`, `flow_aerator`, `level_pct`, `fill_valve`, `fill_enabled`, `fill_daily_secs`, `fill_alert`, `feeder_last_ok`, `feeder_enabled`, `status`, `transport`
 
 Commands: `pond/feed`, `pond/feeder_enable`, `pond/fill_enable`, `pond/fill_open`, `pond/fill_close`
 
-Home Assistant config examples are at the bottom of the sketch.
+**Home Assistant:** the sketch publishes MQTT auto-discovery on every connect, so a "Pond Monitor" device appears automatically with all sensors, the valve state, switches (auto-fill, auto-feeder) and buttons (feed now, open/close valve). Availability uses `pond/status` (`online`/`offline` via last-will). Requires the MQTT integration with discovery enabled (the default, prefix `homeassistant`). If you previously added these entities by hand in YAML, remove them to avoid duplicates.
 
 ## Libraries
 

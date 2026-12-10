@@ -483,6 +483,8 @@ bool connectNetwork() {
   return false;
 }
 
+void publishDiscovery();   // defined below
+
 bool connectMQTT() {
   if (mqtt.connected()) return true;
   static uint32_t lastTry = 0;
@@ -509,14 +511,19 @@ bool connectMQTT() {
     Serial.println(F(" ms - check broker IP/port, firewall, same subnet"));
   }
 #endif
-  if (mqtt.connect(MQTT_CLIENT, MQTT_USER, MQTT_PASS)) {
+  // Last will: broker publishes "offline" (retained) if we vanish, which
+  // marks every Home Assistant entity unavailable.
+  if (mqtt.connect(MQTT_CLIENT, MQTT_USER, MQTT_PASS, "pond/status", 0, true, "offline")) {
     Serial.println(F("[MQTT] Connected"));
+    mqtt.publish("pond/status", "online", true);
+    publishDiscovery();
     mqtt.subscribe("pond/feed");
     mqtt.subscribe("pond/feeder_enable");
     mqtt.subscribe("pond/fill_enable");
     mqtt.subscribe("pond/fill_open");
     mqtt.subscribe("pond/fill_close");
     Serial.println(F("[MQTT] Subscribed to pond/feed, feeder_enable, fill_enable, fill_open, fill_close"));
+    if (fillEnabled) mqtt.publish("pond/fill_alert", "none");   // keep a latched alert visible
     attempts = 0;
     return true;
   }
@@ -534,6 +541,86 @@ void pub(const char* topic, float val, int dec = 2) {
   mqtt.publish(topic, buf);
 }
 
+// ── Home Assistant MQTT auto-discovery ───────────────────────
+// Retained config messages under homeassistant/<component>/pond_monitor/<id>/config
+// create all entities under one "Pond Monitor" device. Abbreviated keys are
+// used to keep each payload small (see HA MQTT discovery docs).
+#define HA_PREFIX "homeassistant"
+
+void haPublish(const char* comp, const char* id, const char* name, const char* extra) {
+  char topic[96];
+  char payload[600];
+  snprintf(topic, sizeof(topic), HA_PREFIX "/%s/pond_monitor/%s/config", comp, id);
+  int n = snprintf(payload, sizeof(payload),
+    "{\"name\":\"%s\",\"uniq_id\":\"pond_monitor_%s\",\"avty_t\":\"pond/status\","
+    "\"dev\":{\"ids\":[\"pond_monitor\"],\"name\":\"Pond Monitor\",\"mf\":\"DIY\",\"mdl\":\"Uno R4 WiFi\"},%s}",
+    name, id, extra);
+  if (n < 0 || n >= (int)sizeof(payload)) {
+    Serial.print(F("[HA] payload too long, skipped: ")); Serial.println(id);
+    return;
+  }
+  bool ok = mqtt.publish(topic, payload, true);
+#if DEBUG_NET
+  Serial.print(F("[HA] ")); Serial.print(topic); Serial.println(ok ? F(" ok") : F(" FAILED"));
+#else
+  (void)ok;
+#endif
+}
+
+// Numeric sensor: id doubles as the pond/<id> state topic.
+void haSensor(const char* id, const char* name, const char* unit,
+              const char* devClass, const char* icon) {
+  char extra[260];
+  int n = snprintf(extra, sizeof(extra), "\"stat_t\":\"pond/%s\",\"stat_cla\":\"measurement\"", id);
+  if (unit[0])     n += snprintf(extra + n, sizeof(extra) - n, ",\"unit_of_meas\":\"%s\"", unit);
+  if (devClass[0]) n += snprintf(extra + n, sizeof(extra) - n, ",\"dev_cla\":\"%s\"", devClass);
+  if (icon[0])     n += snprintf(extra + n, sizeof(extra) - n, ",\"ic\":\"%s\"", icon);
+  haPublish("sensor", id, name, extra);
+}
+
+void publishDiscovery() {
+  Serial.println(F("[HA] Publishing MQTT discovery"));
+  haSensor("temperature",      "Pond Temperature",      "\xC2\xB0" "C", "temperature", "");
+  haSensor("ph",               "Pond pH",               "pH",    "",            "mdi:ph");
+  haSensor("dissolved_oxygen", "Pond Dissolved Oxygen", "mg/L",  "",            "mdi:water-percent");
+  haSensor("turbidity",        "Pond Turbidity",        "NTU",   "",            "mdi:water-opacity");
+  haSensor("tds",              "Pond TDS",              "ppm",   "",            "mdi:water-check");
+  haSensor("ammonia",          "Pond Ammonia",          "mg/L",  "",            "mdi:molecule");
+  haSensor("nitrate",          "Pond Nitrate",          "mg/L",  "",            "mdi:molecule");
+  haSensor("flow_filter",      "Pond Filter Flow",      "L/min", "",            "mdi:water-pump");
+  haSensor("flow_aerator",     "Pond Aerator Flow",     "L/min", "",            "mdi:air-filter");
+  haSensor("level_pct",        "Pond Level",            "%",     "",            "mdi:waves-arrow-up");
+  haSensor("fill_daily_secs",  "Pond Fill Time Today",  "s",     "duration",    "mdi:timer-water");
+
+  // Text sensors (no unit / state class)
+  haPublish("sensor", "fill_alert", "Pond Fill Alert",
+            "\"stat_t\":\"pond/fill_alert\",\"ic\":\"mdi:water-alert\"");
+  haPublish("sensor", "transport", "Pond Network Transport",
+            "\"stat_t\":\"pond/transport\",\"ic\":\"mdi:ethernet\"");
+
+  // Binary sensors
+  haPublish("binary_sensor", "fill_valve", "Pond Fill Valve",
+            "\"stat_t\":\"pond/fill_valve\",\"pl_on\":\"1\",\"pl_off\":\"0\",\"dev_cla\":\"opening\"");
+  haPublish("binary_sensor", "feeder_last_ok", "Pond Feeder Last Feed OK",
+            "\"stat_t\":\"pond/feeder_last_ok\",\"pl_on\":\"1\",\"pl_off\":\"0\",\"ic\":\"mdi:fish\"");
+
+  // Switches
+  haPublish("switch", "fill_enable", "Pond Auto Fill",
+            "\"cmd_t\":\"pond/fill_enable\",\"stat_t\":\"pond/fill_enabled\","
+            "\"pl_on\":\"1\",\"pl_off\":\"0\",\"ic\":\"mdi:water-auto\"");
+  haPublish("switch", "feeder_enable", "Pond Auto Feeder",
+            "\"cmd_t\":\"pond/feeder_enable\",\"stat_t\":\"pond/feeder_enabled\","
+            "\"pl_on\":\"1\",\"pl_off\":\"0\",\"ic\":\"mdi:fish\"");
+
+  // Buttons
+  haPublish("button", "feed", "Pond Feed Now",
+            "\"cmd_t\":\"pond/feed\",\"pl_prs\":\"1\",\"ic\":\"mdi:food\"");
+  haPublish("button", "fill_open", "Pond Open Fill Valve",
+            "\"cmd_t\":\"pond/fill_open\",\"pl_prs\":\"1\",\"ic\":\"mdi:valve-open\"");
+  haPublish("button", "fill_close", "Pond Close Fill Valve",
+            "\"cmd_t\":\"pond/fill_close\",\"pl_prs\":\"1\",\"ic\":\"mdi:valve-closed\"");
+}
+
 void publishAllSensors() {
   if (!mqtt.connected()) return;
   pub("pond/temperature",       tempC,    2);
@@ -548,6 +635,7 @@ void publishAllSensors() {
   pub("pond/level_pct",         levelPct, 1);
   mqtt.publish("pond/fill_valve",   valveOpen   ? "1" : "0");
   mqtt.publish("pond/fill_enabled", fillEnabled ? "1" : "0");
+  mqtt.publish("pond/feeder_enabled", feederEnabled ? "1" : "0");
   char dfbuf[10]; ltoa(dailyFillMs / 1000UL, dfbuf, 10);
   mqtt.publish("pond/fill_daily_secs", dfbuf);
   mqtt.publish("pond/feeder_last_ok",  lastFeedOk ? "1" : "0");
@@ -559,11 +647,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
   String t(topic);
   String p; for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
   if      (t == "pond/feed")           { triggerFeed(); }
-  else if (t == "pond/feeder_enable")  { feederEnabled = (p == "1" || p == "true"); }
+  else if (t == "pond/feeder_enable")  {
+    feederEnabled = (p == "1" || p == "true");
+    mqtt.publish("pond/feeder_enabled", feederEnabled ? "1" : "0");
+  }
   else if (t == "pond/fill_enable") {
     fillEnabled = (p == "1" || p == "true");
     mqtt.publish("pond/fill_enabled", fillEnabled ? "1" : "0");
     if (!fillEnabled) closeValve();
+    else mqtt.publish("pond/fill_alert", "none");   // re-enabled: clear the alert
   }
   else if (t == "pond/fill_open") {
     // Manual open command — bypasses level thresholds but not safety limits
@@ -613,6 +705,7 @@ void setup() {
   lastFeedMs    = millis() - (FEED_INTERVAL - 60000UL);
 
   // Network + MQTT
+  mqtt.setBufferSize(768);   // discovery payloads exceed PubSubClient's 256-byte default
   mqtt.setCallback(mqttCallback);
   connectNetwork();
   connectMQTT();
@@ -713,7 +806,8 @@ void loop() {
 }
 
 // ============================================================
-// HOME ASSISTANT — configuration.yaml additions
+// HOME ASSISTANT — manual YAML (NOT needed: MQTT auto-discovery above
+// creates these entities automatically; kept only as a reference)
 // ============================================================
 //   - name: "Pond Fill Valve"
 //     state_topic: "pond/fill_valve"
