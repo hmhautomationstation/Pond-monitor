@@ -46,9 +46,9 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <line x1="188" y1="164" x2="492" y2="164" stroke="#3b82f6" stroke-width="0.3"/>
 
 <text class="ts" x="196" y="180" style="fill:#2563eb">Digital ports</text>
-<text class="th" x="196" y="198">D2</text><text class="ts" x="222" y="198">DS18B20 OneWire</text>
+<text class="th" x="196" y="198">D4</text><text class="ts" x="222" y="198">DS18B20 OneWire</text>
 <text class="th" x="196" y="216">D3</text><text class="ts" x="222" y="216">flow 1 — INT1 (filter)</text>
-<text class="th" x="196" y="234">D4</text><text class="ts" x="222" y="234">flow 2 — PCINT (aerator)</text>
+<text class="th" x="196" y="234">D2</text><text class="ts" x="222" y="234">flow 2 — INT0 (aerator)</text>
 <text class="th" x="196" y="252">D5</text><text class="ts" x="222" y="252">relay → solenoid fill valve</text>
 <text class="th" x="196" y="270">D6</text><text class="ts" x="222" y="270">ultrasonic ranger</text>
 <text class="th" x="196" y="288">D9</text><text class="ts" x="222" y="288">servo FS90R</text>
@@ -118,7 +118,7 @@ text { font-family: sans-serif; fill: #1a1a1a; }
 <text class="ts" x="595" y="256" text-anchor="middle">330 pulses/litre</text>
 <text class="ts" x="595" y="272" text-anchor="middle">15cm pigtail</text>
 <line x1="524" y1="234" x2="502" y2="234" stroke="#14b8a6" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
-<text class="ts" x="536" y="228" style="fill:#6b7280">Grove ♂ jumper → D4</text>
+<text class="ts" x="536" y="228" style="fill:#6b7280">Grove ♂ jumper → D2</text>
 
 <rect x="524" y="302" width="142" height="72" rx="6" class="box-purple" stroke-width="0.5"/>
 <text class="th" x="595" y="324" text-anchor="middle">Ultrasonic ranger</text>

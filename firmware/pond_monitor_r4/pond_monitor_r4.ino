@@ -7,9 +7,9 @@
 //   pH          — DFRobot SEN0169 (analog A0)
 //   Turbidity   — DFRobot SEN0189 (analog A1)
 //   TDS         — DFRobot SEN0244 (analog A2)
-//   Temperature — DFRobot KIT0021 DS18B20 (digital D2, OneWire)
+//   Temperature — DFRobot KIT0021 DS18B20 (digital D4, OneWire)
 //   Flow 1      — DIGITEN G3/4" 1-60L/min (digital D3, INT1) — filter output
-//   Flow 2      — YF-S201 G1/2"  1-30L/min (digital D4, PCINT) — aerator
+//   Flow 2      — DIGITEN G3/4" (digital D2, INT0) — aerator
 //   Level       — Grove Ultrasonic Ranger (digital D6) — primary level
 //   DO          — Atlas EZO-DO (I2C 0x61, isolated carrier)
 //   NH3         — Atlas EZO-NH3 (I2C 0x70, isolated carrier)
@@ -41,7 +41,7 @@
 //
 // FLOW SENSORS — both DIGITEN G3/4" 1-60L/min:
 //   Flow 1 (D3): filter output pipe — 1.2m integral cable
-//   Flow 2 (D4): aerator output pipe — 1.2m integral cable
+//   Flow 2 (D2): aerator output pipe — 1.2m integral cable
 //   Both: F = 5.5 × Q(L/min) → 330 pulses/litre
 //   Single shared constant FLOW_PULSES_PER_L
 //
@@ -75,9 +75,11 @@ const char WIFI_SSID[]   = "YOUR_WIFI_SSID";
 const char WIFI_PASS_[]  = "YOUR_WIFI_PASSWORD";
 
 // ── Pin assignments ──────────────────────────────────────────
-#define PIN_ONE_WIRE     2    // DS18B20 OneWire
+#define PIN_ONE_WIRE     4    // DS18B20 OneWire (no interrupt needed)
 #define PIN_FLOW1        3    // DIGITEN G3/4" (INT1)  — filter output
-#define PIN_FLOW2        4    // YF-S201 G1/2" (PCINT) — aerator output
+// UNO R4 only supports attachInterrupt() on D2 and D3, so both flow
+// sensors must use those pins.
+#define PIN_FLOW2        2    // DIGITEN G3/4" (INT0) — aerator output
 #define PIN_RELAY_VALVE  5    // 5V relay → 12V solenoid fill valve
 #define PIN_ULTRASONIC   6    // Grove Ultrasonic Ranger
 #define PIN_SERVO        9    // FS90R continuous-rotation servo
@@ -166,9 +168,7 @@ uint32_t lastNetRetry  = 0;
 // ── ISRs ─────────────────────────────────────────────────────
 void flow1ISR() { flow1Pulses++; }
 
-ISR(PCINT2_vect) {
-  if (digitalRead(PIN_FLOW2) == HIGH) flow2Pulses++;
-}
+void flow2ISR() { flow2Pulses++; }
 
 // ── Grove Ultrasonic Ranger (single-pin protocol) ─────────────
 float readUltrasonicCm() {
@@ -437,8 +437,7 @@ void setup() {
   pinMode(PIN_FLOW1, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_FLOW1), flow1ISR, RISING);
   pinMode(PIN_FLOW2, INPUT_PULLUP);
-  PCMSK2 |= (1 << PCINT20);
-  PCICR  |= (1 << PCIE2);
+  attachInterrupt(digitalPinToInterrupt(PIN_FLOW2), flow2ISR, RISING);
 
   // Servo
   feederServo.attach(PIN_SERVO);

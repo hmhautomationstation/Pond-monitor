@@ -27,8 +27,8 @@ https://community.element14.com/challenges-projects/design-challenges/just-encas
 | Item | Pin | Notes |
 |---|---|---|
 | DFRobot pH SEN0169 / turbidity SEN0189 / TDS SEN0244 | A0 / A1 / A2 | Gravity-to-Grove adapter cables (3-pin Gravity connector) |
-| DS18B20 KIT0021 | D2 | |
-| DIGITEN G3/4" flow sensors (filter, aerator) | D3, D4 | 330 pulses/L each, Grove male jumper cables |
+| DS18B20 KIT0021 | D4 | |
+| DIGITEN G3/4" flow sensors (filter, aerator) | D3, D2 | 330 pulses/L each, Grove male jumper cables; the R4 only has hardware interrupts on D2 and D3 |
 | 5V relay module (fill valve) | D5 | Grove male jumper: GND, VCC, D5 sockets |
 | Grove Ultrasonic Ranger | D6 | Pond level |
 | FS90R servo (feeder) | D9 | Grove male jumper: GND, VCC, D9 sockets; leave D10 socket empty |

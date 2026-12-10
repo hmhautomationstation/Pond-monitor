@@ -89,7 +89,7 @@ GROVE CONNECTIVITY
 
 CABLE AUDIT (unchanged from Rev 3 except mains gland removed):
   Standard buckled 4-pin Grove cables:
-    DS18B20 adapter → D2   (20cm)
+    DS18B20 adapter → D4   (20cm)
     Shield I2C → hub input (20cm)
     Ultrasonic → D6        (50cm)
     ── 2× 20cm + 1× 50cm used; one 5-pack of each covers it ──
@@ -104,7 +104,7 @@ CABLE AUDIT (unchanged from Rev 3 except mains gland removed):
 
   Grove male jumper cables (bare wire → Grove JST):
     Flow sensor 1 → D3     (1×, bare leads)
-    Flow sensor 2 → D4     (1×, bare leads)
+    Flow sensor 2 → D2     (1×, bare leads)
     FS90R servo → D9       (1×; brown=GND, red=VCC, orange=signal into the
                             GND, VCC, D9 sockets; leave D10 socket EMPTY —
                             D10 is the W5500 chip select)
@@ -148,7 +148,7 @@ WATER QUALITY SENSORS — ANALOG
  1   DFRobot Gravity TDS sensor         $11.80           dfrobot.com           SKU SEN0244. Gravity→Grove → A2.
      (SEN0244)
 
- 1   DFRobot Waterproof DS18B20         $7.50            dfrobot.com           SKU KIT0021. Grove → D2.
+ 1   DFRobot Waterproof DS18B20         $7.50            dfrobot.com           SKU KIT0021. Grove → D4.
      Temperature Sensor Kit (KIT0021)                                          4.7kΩ pullup on PCB.
 
 WATER QUALITY SENSORS — ATLAS SCIENTIFIC
@@ -185,7 +185,7 @@ ATLAS EZO CARRIER BOARDS
 FLOW & LEVEL SENSORS
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  2   DIGITEN G3/4" Water Flow Sensor    UNVERIFIED       Amazon                Flow 1 (D3) — FILTER OUTPUT
-     1-60L/min, 1.2m cable             (~$12-18 each)   B08F6WBB8X or        Flow 2 (D4) — AERATOR OUTPUT
+     1-60L/min, 1.2m cable             (~$12-18 each)   B08F6WBB8X or        Flow 2 (D2) — AERATOR OUTPUT
                                                           search "DIGITEN      Both G3/4" BSP thread.
                                                           G3/4 flow sensor"    330 pulses/litre each
                                                                                 F = 5.5 × Q (L/min)
