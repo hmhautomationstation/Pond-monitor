@@ -52,6 +52,7 @@ Ethernet, WiFiS3, Servo (built in); PubSubClient (Nick O'Leary); DallasTemperatu
 ## Setup and calibration
 
 1. Copy `firmware/pond_monitor_r4/secrets.h.example` to `secrets.h` in the same folder and fill in your WiFi and MQTT details (`secrets.h` is git-ignored, so your credentials are never committed).
+   The board uses a static IP (192.168.1.63/24, gateway and DNS 192.168.1.254) on both Ethernet and WiFi, so keep that address reserved or outside your DHCP pool. Override it in `secrets.h` if needed.
 2. Set `LEVEL_EMPTY_CM` / `LEVEL_FULL_CM` after mounting the ultrasonic sensor, then tune `FILL_LOW_THRESHOLD` / `FILL_HIGH_THRESHOLD`.
 3. pH: two-point calibration with pH 4.00 and 7.00 buffers; adjust `PH_MIDPOINT_V`.
 4. DO: atmospheric calibration with the EZO `Cal` command.

@@ -73,6 +73,25 @@
   #error "secrets.h not found - copy secrets.h.example to secrets.h in the sketch folder and fill it in"
 #endif
 
+// Static IP (used for both Ethernet and WiFi; only one is active at a time).
+// Override any of these in secrets.h if needed.
+#ifndef SECRET_STATIC_IP
+  #define SECRET_STATIC_IP  192, 168, 1, 63
+#endif
+#ifndef SECRET_GATEWAY
+  #define SECRET_GATEWAY    192, 168, 1, 254
+#endif
+#ifndef SECRET_DNS
+  #define SECRET_DNS        192, 168, 1, 254
+#endif
+#ifndef SECRET_SUBNET
+  #define SECRET_SUBNET     255, 255, 255, 0
+#endif
+IPAddress STATIC_IP(SECRET_STATIC_IP);
+IPAddress STATIC_GW(SECRET_GATEWAY);
+IPAddress STATIC_DNS(SECRET_DNS);
+IPAddress STATIC_MASK(SECRET_SUBNET);
+
 byte MAC_ADDR[]          = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0x01 };
 const char MQTT_BROKER[] = SECRET_MQTT_BROKER;
 const int  MQTT_PORT     = SECRET_MQTT_PORT;
@@ -383,9 +402,14 @@ bool connectEthernet() {
 #endif
   // NOTE: the Ethernet library only probes the W5500 inside begin(), so
   // hardwareStatus()/linkStatus() are meaningless until after it runs.
-  Serial.println(F("[ETH] Probing W5500 and requesting DHCP (8 s timeout)..."));
+  Serial.print(F("[ETH] Static IP ")); Serial.print(STATIC_IP);
+  Serial.print(F("  gw ")); Serial.print(STATIC_GW);
+  Serial.print(F("  dns ")); Serial.println(STATIC_DNS);
   uint32_t t = millis();
-  int ok = Ethernet.begin(MAC_ADDR, 8000);
+  Ethernet.begin(MAC_ADDR, STATIC_IP, STATIC_DNS, STATIC_GW, STATIC_MASK);  // returns void
+  delay(500);   // give the PHY a moment to bring the link up
+  bool hwOk   = (Ethernet.hardwareStatus() != EthernetNoHardware);
+  bool linkOk = (Ethernet.linkStatus() == LinkON);
 #if DEBUG_NET
   Serial.print(F("[ETH] Hardware: "));
   switch (Ethernet.hardwareStatus()) {
@@ -397,14 +421,10 @@ bool connectEthernet() {
     default:            Serial.println(F("unknown")); break;
   }
   Serial.print(F("[ETH] Link: "));
-  switch (Ethernet.linkStatus()) {
-    case LinkON:  Serial.println(F("UP")); break;
-    case LinkOFF: Serial.println(F("DOWN - check cable / PoE splitter data port")); break;
-    default:      Serial.println(F("unknown (no hardware)")); break;
-  }
+  Serial.println(linkOk ? F("UP") : F("DOWN - check cable / PoE splitter data port"));
 #endif
-  if (ok == 1) {
-    Serial.print(F("[ETH] DHCP OK in ")); Serial.print(millis() - t); Serial.println(F(" ms"));
+  if (hwOk && linkOk) {
+    Serial.print(F("[ETH] Up in ")); Serial.print(millis() - t); Serial.println(F(" ms"));
     Serial.print(F("[ETH] IP:      ")); Serial.println(Ethernet.localIP());
     Serial.print(F("[ETH] Gateway: ")); Serial.println(Ethernet.gatewayIP());
     Serial.print(F("[ETH] DNS:     ")); Serial.println(Ethernet.dnsServerIP());
@@ -412,7 +432,7 @@ bool connectEthernet() {
     usingEthernet = true;
     return true;
   }
-  Serial.print(F("[ETH] FAILED after ")); Serial.print(millis() - t); Serial.println(F(" ms"));
+  Serial.println(hwOk ? F("[ETH] FAILED: no link") : F("[ETH] FAILED: no W5500 found"));
   return false;
 }
 
@@ -424,6 +444,10 @@ bool connectWiFi() {
   Serial.print(F("[WIFI] Module firmware: ")); Serial.println(WiFi.firmwareVersion());
   Serial.print(F("[WIFI] Initial status: ")); Serial.println(wifiStatusName(WiFi.status()));
 #endif
+  Serial.print(F("[WIFI] Static IP ")); Serial.print(STATIC_IP);
+  Serial.print(F("  gw ")); Serial.print(STATIC_GW);
+  Serial.print(F("  dns ")); Serial.println(STATIC_DNS);
+  WiFi.config(STATIC_IP, STATIC_DNS, STATIC_GW, STATIC_MASK);   // must precede begin()
   WiFi.begin(WIFI_SSID, WIFI_PASS_);
   uint32_t t = millis();
   int last = -99;
