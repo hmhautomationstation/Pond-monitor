@@ -63,6 +63,9 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <Servo.h>
+#include <EEPROM.h>             // R4 emulates EEPROM in data flash (settings survive reboot)
+#include "web_page.h"
+#include "types.h"       // Config / FeedEvent (in a header so Arduino's auto-prototypes can see them)
 
 // ── Network credentials ──────────────────────────────────────
 // WiFi and MQTT settings live in secrets.h (same folder as this sketch,
@@ -127,12 +130,13 @@ const char WIFI_PASS_[]  = SECRET_WIFI_PASS;
 #define SENSOR_INTERVAL    10000UL
 #define FLOW_WINDOW         5000UL
 #define PUBLISH_INTERVAL   30000UL
-#define FEED_INTERVAL   43200000UL   // 12 hours
 #define NET_RETRY_MS       30000UL   // reconnect attempt interval
 
 // ── Auto-fill valve thresholds and safety limits ─────────────
-#define FILL_LOW_THRESHOLD   40.0f    // % — open valve below this
-#define FILL_HIGH_THRESHOLD  80.0f    // % — close valve above this
+// Defaults only: the web page can change these and stores them in flash.
+#define DEFAULT_FEED_HOURS   12.0f    // hours between automatic feeds
+#define DEFAULT_FILL_LOW     40.0f    // % — open valve below this
+#define DEFAULT_FILL_HIGH    80.0f    // % — close valve above this
 #define FILL_TIMEOUT_MS     600000UL  // 10 min max continuous fill
 #define FILL_MAX_DAILY_MS  3600000UL  // 60 min max fill per 24 hours
 
@@ -154,7 +158,7 @@ const char WIFI_PASS_[]  = SECRET_WIFI_PASS;
 // If food is pushed the wrong way, swap SERVO_FEED_ANGLE to 180.
 #define SERVO_IDLE_ANGLE   90   // stop
 #define SERVO_FEED_ANGLE    0   // spin
-#define SERVO_FEED_MS     800
+#define SERVO_FEED_MS     800   // default run time; changeable on the web page
 
 // ── Objects ──────────────────────────────────────────────────
 OneWire           oneWire(PIN_ONE_WIRE);
@@ -169,6 +173,45 @@ PubSubClient      mqtt(ethClient);   // starts on Ethernet client
 float tempC    = 0, phValue = 7.0, doMgL  = 0;
 float turbNTU  = 0, tdsPpm  = 0,   nh3MgL = 0, no3MgL = 0;
 float flow1LPM = 0, flow2LPM = 0,  levelPct = 0;
+
+// ── Runtime settings (web page, saved in flash) ──────────────
+Config cfg = { CFG_MAGIC, DEFAULT_FEED_HOURS, DEFAULT_FILL_LOW, DEFAULT_FILL_HIGH, SERVO_FEED_MS, 0 };
+
+uint32_t feedIntervalMs() { return (uint32_t)(cfg.feedHours * 3600000.0f); }
+
+uint16_t cfgCrc(const Config& c) {
+  const uint8_t* p = (const uint8_t*)&c;
+  uint16_t s = 0x5A5A;
+  for (size_t i = 0; i < offsetof(Config, crc); i++) s = (uint16_t)((s << 1) | (s >> 15)) ^ p[i];
+  return s;
+}
+bool cfgValid(const Config& c) {
+  return c.magic == CFG_MAGIC && c.crc == cfgCrc(c) &&
+         c.feedHours >= 0.25f && c.feedHours <= 168.0f &&
+         c.feedMs >= 100 && c.feedMs <= 5000 &&
+         c.fillLow >= 5.0f && c.fillHigh <= 100.0f && c.fillHigh >= c.fillLow + 5.0f;
+}
+void loadConfig() {
+  Config t;
+  EEPROM.get(0, t);
+  if (cfgValid(t)) { cfg = t; Serial.println(F("[CFG] Loaded settings from flash")); }
+  else             { Serial.println(F("[CFG] No valid saved settings - using defaults")); }
+}
+void saveConfig() {
+  cfg.magic = CFG_MAGIC;
+  cfg.crc   = cfgCrc(cfg);
+  EEPROM.put(0, cfg);
+}
+
+// Feed log (RAM only, newest overwrites oldest)
+#define FEED_LOG_N 10
+FeedEvent feedLog[FEED_LOG_N];
+uint8_t  feedLogCount = 0;     // total ever logged since boot
+bool     feeding      = false;
+const char* fillAlert = "none";
+uint8_t  webOn        = 0;     // 0 none, 1 ethernet, 2 wifi (which server is listening)
+bool     inWeb        = false;
+void serviceWeb();             // forward declaration
 
 bool  feederEnabled  = true;
 bool  lastFeedOk     = false;
@@ -252,6 +295,7 @@ void updateFillValve(uint32_t now) {
   if (valveOpen && (now - valveOpenedMs >= FILL_TIMEOUT_MS)) {
     closeValve();
     fillEnabled = false;   // latch off until re-enabled via MQTT
+    fillAlert = "timeout";
     mqtt.publish("pond/fill_alert", "timeout");
     mqtt.publish("pond/fill_enabled", "0");
     Serial.println(F("FILL TIMEOUT — valve latched off, check system"));
@@ -263,6 +307,7 @@ void updateFillValve(uint32_t now) {
   if (projectedMs >= FILL_MAX_DAILY_MS) {
     closeValve();
     fillEnabled = false;
+    fillAlert = "daily_limit";
     mqtt.publish("pond/fill_alert", "daily_limit");
     mqtt.publish("pond/fill_enabled", "0");
     Serial.println(F("DAILY FILL LIMIT — valve latched off, check system"));
@@ -270,9 +315,9 @@ void updateFillValve(uint32_t now) {
   }
 
   // Normal level-based control
-  if (!valveOpen && levelPct > 0 && levelPct < FILL_LOW_THRESHOLD) {
+  if (!valveOpen && levelPct > 0 && levelPct < cfg.fillLow) {
     openValve();
-  } else if (valveOpen && levelPct >= FILL_HIGH_THRESHOLD) {
+  } else if (valveOpen && levelPct >= cfg.fillHigh) {
     closeValve();
   }
 }
@@ -304,11 +349,17 @@ float readTDS() {
 }
 
 // ── Atlas EZO I2C query ───────────────────────────────────────
+// Like delay(), but keeps the web page responsive while we wait.
+void pauseMs(uint32_t ms) {
+  uint32_t t = millis();
+  while (millis() - t < ms) { serviceWeb(); delay(2); }
+}
+
 String ezoQuery(uint8_t addr, const char* cmd, uint16_t waitMs) {
   Wire.beginTransmission(addr);
   Wire.write(cmd);
   Wire.endTransmission();
-  delay(waitMs);
+  pauseMs(waitMs);
   Wire.requestFrom(addr, (uint8_t)20);
   String r = "";
   uint8_t code = Wire.read();
@@ -343,13 +394,30 @@ void calculateFlowRates(uint32_t windowMs) {
 }
 
 // ── Feeder ────────────────────────────────────────────────────
-void triggerFeed() {
+void feedRun(uint8_t src) {
+  if (feeding) return;
+  feeding = true;
   feederServo.write(SERVO_FEED_ANGLE);
-  delay(SERVO_FEED_MS);
+  pauseMs(cfg.feedMs);
   feederServo.write(SERVO_IDLE_ANGLE);
-  delay(400);
+  pauseMs(400);
   lastFeedMs = millis();
   lastFeedOk = true;
+  feedLog[feedLogCount % FEED_LOG_N] = { lastFeedMs, cfg.feedMs, src };
+  feedLogCount++;
+  feeding = false;
+  Serial.print(F("Feed done (src ")); Serial.print(src); Serial.println(F(")"));
+}
+void triggerFeed() { feedRun(0); }
+
+// Manual test spin for the web page (dir 1 = feed direction, 0 = reverse to clear a jam)
+void jogServo(bool fwd, uint16_t ms) {
+  if (feeding) return;
+  feeding = true;
+  feederServo.write(fwd ? SERVO_FEED_ANGLE : 180 - SERVO_FEED_ANGLE);
+  pauseMs(constrain(ms, 50, 3000));
+  feederServo.write(SERVO_IDLE_ANGLE);
+  feeding = false;
 }
 
 // ── Network debug helpers ────────────────────────────────────
@@ -430,6 +498,7 @@ bool connectEthernet() {
     Serial.print(F("[ETH] DNS:     ")); Serial.println(Ethernet.dnsServerIP());
     mqtt.setClient(ethClient);
     usingEthernet = true;
+    webOn = 0;   // restart the web server on the new link
     return true;
   }
   Serial.println(hwOk ? F("[ETH] FAILED: no link") : F("[ETH] FAILED: no W5500 found"));
@@ -467,6 +536,7 @@ bool connectWiFi() {
     Serial.print(F("[WIFI] RSSI:    ")); Serial.print(WiFi.RSSI()); Serial.println(F(" dBm"));
     mqtt.setClient(wifiClient);
     usingEthernet = false;
+    webOn = 0;
     return true;
   }
   Serial.print(F("[WIFI] FAILED after 15 s, final status: "));
@@ -646,7 +716,7 @@ void publishAllSensors() {
 void mqttCallback(char* topic, byte* payload, unsigned int len) {
   String t(topic);
   String p; for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
-  if      (t == "pond/feed")           { triggerFeed(); }
+  if      (t == "pond/feed")           { feedRun(2); }
   else if (t == "pond/feeder_enable")  {
     feederEnabled = (p == "1" || p == "true");
     mqtt.publish("pond/feeder_enabled", feederEnabled ? "1" : "0");
@@ -655,7 +725,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
     fillEnabled = (p == "1" || p == "true");
     mqtt.publish("pond/fill_enabled", fillEnabled ? "1" : "0");
     if (!fillEnabled) closeValve();
-    else mqtt.publish("pond/fill_alert", "none");   // re-enabled: clear the alert
+    else { fillAlert = "none"; mqtt.publish("pond/fill_alert", "none"); }   // re-enabled: clear the alert
   }
   else if (t == "pond/fill_open") {
     // Manual open command — bypasses level thresholds but not safety limits
@@ -667,6 +737,194 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
 }
 
 // ── Setup ────────────────────────────────────────────────────
+// ============================================================
+// WEB SERVER (port 80) — status page + small JSON API
+// Listens on whichever link is active (Ethernet or WiFi).
+// No password, like the cat feeder: keep it on your LAN only.
+//   GET /                  the page (web_page.h)
+//   GET /api/status        all readings + settings as JSON
+//   GET /api/feed          dispense now
+//   GET /api/jog?dir=1&ms=500   test-spin the servo (dir 0 = reverse)
+//   GET /api/feeder?enable=1|0  auto-feed on/off
+//   GET /api/fill?cmd=open|close|enable|disable
+//   GET /api/set?feed_hours=&feed_ms=&fill_low=&fill_high=
+// ============================================================
+EthernetServer ethWeb(80);
+WiFiServer     wifiWeb(80);
+
+String jf(const char* k, float v, uint8_t d) {          // "k":1.23 (no printf-float needed)
+  String r = "\""; r += k; r += "\":";
+  if (isnan(v) || isinf(v)) { r += "null"; return r; }
+  r += String(v, (unsigned int)d);
+  return r;
+}
+String ji(const char* k, long v)        { return String("\"") + k + "\":" + String(v); }
+String jb(const char* k, bool v)        { return String("\"") + k + "\":" + (v ? "true" : "false"); }
+String js(const char* k, const String& v) { return String("\"") + k + "\":\"" + v + "\""; }
+
+String statusJson() {
+  uint32_t now = millis();
+  String j; j.reserve(900);
+  j += '{';
+  j += js("net", usingEthernet ? "eth" : "wifi") + ',';
+  j += js("ip", (usingEthernet ? Ethernet.localIP() : WiFi.localIP()).toString()) + ',';
+  j += ji("rssi", usingEthernet ? 0 : WiFi.RSSI()) + ',';
+  j += jb("mqtt", mqtt.connected()) + ',';
+  j += jf("t", tempC, 1) + ',' + jf("ph", phValue, 2) + ',' + jf("do", doMgL, 2) + ',';
+  j += jf("ntu", turbNTU, 1) + ',' + jf("tds", tdsPpm, 0) + ',';
+  j += jf("nh3", nh3MgL, 3) + ',' + jf("no3", no3MgL, 2) + ',';
+  j += jf("ff", flow1LPM, 1) + ',' + jf("fa", flow2LPM, 1) + ',' + jf("lvl", levelPct, 0) + ',';
+  j += jb("feeder", feederEnabled) + ',';
+  uint32_t el = now - lastFeedMs, iv = feedIntervalMs();
+  j += ji("last", feedLogCount ? (long)((now - feedLog[(feedLogCount - 1) % FEED_LOG_N].ms) / 1000) : -1) + ',';
+  j += ji("next", el >= iv ? 0 : (long)((iv - el) / 1000)) + ',';
+  j += ji("feeds", feedLogCount) + ',';
+  j += jb("valve", valveOpen) + ',' + jb("fillen", fillEnabled) + ',';
+  j += ji("fdaily", (long)((dailyFillMs + (valveOpen ? now - valveOpenedMs : 0)) / 1000)) + ',';
+  j += js("alert", fillAlert) + ',';
+  j += jf("hours", cfg.feedHours, 2) + ',' + ji("ms", cfg.feedMs) + ',';
+  j += jf("low", cfg.fillLow, 0) + ',' + jf("high", cfg.fillHigh, 0) + ',';
+  j += "\"log\":[";
+  uint8_t n = feedLogCount < FEED_LOG_N ? feedLogCount : FEED_LOG_N;
+  for (uint8_t i = 0; i < n; i++) {                      // newest first
+    const FeedEvent& e = feedLog[(feedLogCount - 1 - i) % FEED_LOG_N];
+    if (i) j += ',';
+    j += '['; j += String((now - e.ms) / 1000); j += ",\"";
+    j += (e.src == 0 ? "auto" : e.src == 1 ? "web" : "mqtt");
+    j += "\","; j += String(e.dur); j += ']';
+  }
+  j += "]}";
+  return j;
+}
+
+bool readLine(Client& c, char* buf, size_t n, uint32_t timeoutMs) {
+  size_t i = 0; uint32_t t = millis();
+  while (millis() - t < timeoutMs) {
+    if (c.available()) {
+      char ch = c.read();
+      if (ch == '\n') { buf[i] = 0; return true; }
+      if (ch != '\r' && i < n - 1) buf[i++] = ch;
+    } else if (!c.connected()) break;
+  }
+  buf[i] = 0;
+  return false;
+}
+
+// value of key in "a=1&b=2" (no URL-decoding needed: only numbers/words)
+bool qGet(const char* q, const char* key, char* out, size_t n) {
+  size_t kl = strlen(key);
+  while (*q) {
+    if (strncmp(q, key, kl) == 0 && q[kl] == '=') {
+      q += kl + 1; size_t i = 0;
+      while (*q && *q != '&' && i < n - 1) out[i++] = *q++;
+      out[i] = 0; return true;
+    }
+    while (*q && *q != '&') q++;
+    if (*q == '&') q++;
+  }
+  return false;
+}
+
+void sendJson(Client& c, int code, const String& body) {
+  c.print(code == 200 ? F("HTTP/1.1 200 OK\r\n") : F("HTTP/1.1 400 Bad Request\r\n"));
+  c.print(F("Content-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "));
+  c.print(body.length());
+  c.print(F("\r\n\r\n"));
+  c.print(body);
+}
+void sendOk(Client& c)                    { sendJson(c, 200, F("{\"ok\":true}")); }
+void sendErr(Client& c, const char* why)  { sendJson(c, 400, String("{\"ok\":false,\"error\":\"") + why + "\"}"); }
+
+void handleSet(Client& c, const char* q) {
+  Config n = cfg; char v[16];
+  if (qGet(q, "feed_hours", v, sizeof v)) n.feedHours = atof(v);
+  if (qGet(q, "feed_ms",    v, sizeof v)) n.feedMs    = (uint16_t)constrain(atol(v), 0, 65000);
+  if (qGet(q, "fill_low",   v, sizeof v)) n.fillLow   = atof(v);
+  if (qGet(q, "fill_high",  v, sizeof v)) n.fillHigh  = atof(v);
+  n.magic = CFG_MAGIC; n.crc = cfgCrc(n);
+  if (!cfgValid(n)) { sendErr(c, "out of range (fill stop must be 5+ above start)"); return; }
+  cfg = n; saveConfig();
+  Serial.println(F("[WEB] Settings saved"));
+  sendOk(c);
+}
+
+void handleRequest(Client& c) {
+  char line[160];
+  if (!readLine(c, line, sizeof line, 1500)) return;
+  char h[96]; while (readLine(c, h, sizeof h, 300) && h[0]) {}   // skip headers
+  if (strncmp(line, "GET ", 4) != 0) { sendErr(c, "GET only"); return; }
+  char* path = line + 4;
+  char* sp = strchr(path, ' '); if (sp) *sp = 0;
+  char* q = strchr(path, '?'); if (q) *q++ = 0; else q = (char*)"";
+  char v[16];
+#if DEBUG_NET
+  Serial.print(F("[WEB] GET ")); Serial.print(path); if (*q) { Serial.print('?'); Serial.print(q); } Serial.println();
+#endif
+  if (!strcmp(path, "/")) {
+    c.print(F("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "));
+    c.print(sizeof(WEB_PAGE) - 1);
+    c.print(F("\r\n\r\n"));
+    for (size_t i = 0; i < sizeof(WEB_PAGE) - 1; i += 512) {
+      size_t n = min((size_t)512, sizeof(WEB_PAGE) - 1 - i);
+      c.write((const uint8_t*)WEB_PAGE + i, n);
+    }
+  }
+  else if (!strcmp(path, "/api/status")) { sendJson(c, 200, statusJson()); }
+  else if (!strcmp(path, "/api/feed"))   { sendOk(c); c.flush(); feedRun(1); }
+  else if (!strcmp(path, "/api/jog")) {
+    bool fwd = !(qGet(q, "dir", v, sizeof v) && v[0] == '0');
+    uint16_t ms = qGet(q, "ms", v, sizeof v) ? atoi(v) : 500;
+    sendOk(c); c.flush(); jogServo(fwd, ms);
+  }
+  else if (!strcmp(path, "/api/feeder")) {
+    if (!qGet(q, "enable", v, sizeof v)) { sendErr(c, "missing enable"); return; }
+    feederEnabled = (v[0] == '1');
+    mqtt.publish("pond/feeder_enabled", feederEnabled ? "1" : "0");
+    sendOk(c);
+  }
+  else if (!strcmp(path, "/api/fill")) {
+    char cmd[12] = "";
+    qGet(q, "cmd", cmd, sizeof cmd);
+    if (!strcmp(cmd, "open")) {
+      if (!fillEnabled) { sendErr(c, "auto-fill is disabled"); return; }
+      openValve(); sendOk(c);
+    } else if (!strcmp(cmd, "close")) {
+      closeValve(); sendOk(c);
+    } else if (!strcmp(cmd, "enable")) {
+      fillEnabled = true; fillAlert = "none";
+      mqtt.publish("pond/fill_enabled", "1"); mqtt.publish("pond/fill_alert", "none"); sendOk(c);
+    } else if (!strcmp(cmd, "disable")) {
+      fillEnabled = false; closeValve();
+      mqtt.publish("pond/fill_enabled", "0"); sendOk(c);
+    } else sendErr(c, "bad cmd");
+  }
+  else if (!strcmp(path, "/api/set")) { handleSet(c, q); }
+  else { c.print(F("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")); }
+}
+
+// Called from loop() and from pauseMs(), so the page stays live during slow sensor reads.
+void serviceWeb() {
+  if (inWeb) return;
+  uint8_t want = usingEthernet ? 1 : (WiFi.status() == WL_CONNECTED ? 2 : 0);
+  if (want != webOn) {
+    if (want == 1) ethWeb.begin();
+    else if (want == 2) wifiWeb.begin();
+    webOn = want;
+    if (want) {
+      Serial.print(F("[WEB] Listening on http://"));
+      Serial.print(want == 1 ? Ethernet.localIP() : WiFi.localIP());
+      Serial.println(F("/"));
+    }
+  }
+  if (webOn == 1) {
+    EthernetClient c = ethWeb.available();
+    if (c) { inWeb = true; handleRequest(c); c.flush(); c.stop(); inWeb = false; }
+  } else if (webOn == 2) {
+    WiFiClient c = wifiWeb.available();
+    if (c) { inWeb = true; handleRequest(c); c.flush(); c.stop(); inWeb = false; }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   Wire.begin();
@@ -698,11 +956,13 @@ void setup() {
   digitalWrite(PIN_RELAY_VALVE, LOW);
   dailyResetMs = millis();
 
+  loadConfig();
+
   // Timing init
   flowStartMs   = millis();
   lastSensorMs  = millis() - (SENSOR_INTERVAL / 2);
   lastPublishMs = millis() - (PUBLISH_INTERVAL - 5000UL);
-  lastFeedMs    = millis() - (FEED_INTERVAL - 60000UL);
+  lastFeedMs    = millis() - (feedIntervalMs() - 60000UL);
 
   // Network + MQTT
   mqtt.setBufferSize(768);   // discovery payloads exceed PubSubClient's 256-byte default
@@ -752,6 +1012,7 @@ void loop() {
     wasMqttUp = mqtt.connected();
   }
   mqtt.loop();
+  serviceWeb();
 
   // ── Flow window ──────────────────────────────────────────
   if (now - flowStartMs >= FLOW_WINDOW) {
@@ -764,7 +1025,7 @@ void loop() {
     lastSensorMs = now;
 
     tempSensor.requestTemperatures();
-    delay(800);
+    pauseMs(800);
     tempC = tempSensor.getTempCByIndex(0);
 
     phValue  = readPH();
@@ -795,7 +1056,7 @@ void loop() {
   }
 
   // ── Auto feeder ──────────────────────────────────────────
-  if (feederEnabled && (now - lastFeedMs >= FEED_INTERVAL)) {
+  if (feederEnabled && (now - lastFeedMs >= feedIntervalMs())) {
     triggerFeed();
   }
 
