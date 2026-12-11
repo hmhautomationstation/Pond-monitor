@@ -45,14 +45,9 @@ There is **no password** (same as the cat feeder), so keep it on your LAN and do
 
 ## Servo auger drive (hardware/printables)
 
-The original auger had no servo connection, so these parts adapt it to the FS90R using the same drive train as the cat feeder (servo horn, coupler, hex stub). The original STLs are untouched, including the `tampa_da_tampa.stl` flap. `hardware/scripts/make_servo_drive.py` regenerates the new ones (needs `trimesh`, `manifold3d`, `numpy`).
+The original auger had no servo connection, so `Auger_servo.stl` adds one directly to the disc face. A 5.5 mm boss (23 mm diameter) carries the same crossed horn slots as the cat feeder (7.5 mm wide, 5 mm deep, open at the ends), plus a 11 mm pocket in the centre for the horn screw head. A 2-arm or cross horn from the FS90R set drops straight in, with no separate coupler. The original STLs, including the `tampa_da_tampa.stl` flap, are untouched. `hardware/scripts/make_servo_drive.py` regenerates it (needs `trimesh`, `manifold3d`, `numpy`).
 
-| File | What it is |
-|---|---|
-| `Auger_servo.stl` | Original auger plus a 10 mm across-flats hex stub, 10.5 mm long, with a 45 degree support cone |
-| `Servo_coupler.stl` | Hex bore 10.4 mm AF on the auger stub; two crossed 7.5 mm slots for the servo horn (2-arm or cross horn); no magnets |
-
-Print notes: PETG. Print the auger standing on the hex stub with a brim and slow outer walls (as for the cat feeder), and the coupler horn-face down. The parts are checked for no overlap in a computed assembly, but the original files have no assembly positions, so a test fit is needed. **No servo mount is included.** The old `Motor_bracket.stl` is for a DC motor and does not suit the FS90R.
+Print notes: PETG, standing on the boss face (flat, so no supports) with a brim and slow outer walls. The model is a single watertight body, but I haven't test-printed it, so check that the horn fits the slots snugly and adjust `SLOT_W` in the script if not. No servo mount is included.
 
 ## MQTT
 

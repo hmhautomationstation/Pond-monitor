@@ -1,33 +1,19 @@
 #!/usr/bin/env python3
-"""Generate the servo-drive parts for the pond feeder auger.
+"""Generate the servo-drive auger for the pond feeder.
 
-Inputs : hardware/printables/Auger.stl, tampa_da_tampa.stl (unchanged originals)
-Outputs: Auger_servo.stl, Servo_coupler.stl
+Input : hardware/printables/Auger.stl (unchanged original)
+Output: Auger_servo.stl
 
-Drive interface copies the cat-feeder project so parts are interchangeable:
-  hex stub 10 mm across flats on the auger, coupler hex bore 10.4 mm AF,
-  horn cross-slot 7.5 mm wide x 5 mm deep, horn-screw relief r=5.5.
-Auger frame: +Z runs toward the flights, the disc's flat face is Z=0, the
-hex stub extends toward -Z (print the auger standing on the stub, with brim).
+The FS90R horn plugs directly into the auger: a 5.5 mm boss is added to the flat
+face of the disc, with the cat-feeder style crossed horn slots (7.5 mm wide,
+5 mm deep, open at both ends) and a centre pocket for the horn screw head.
+No separate coupler. Frame: +Z runs toward the flights, disc face is Z=0, the
+boss extends toward -Z (print the auger standing on the boss face).
 """
 import sys, numpy as np, trimesh
-from shapely.geometry import Polygon
 
 src, out = sys.argv[1], sys.argv[2]
 E = 'manifold'
-
-def hex_prism(af, z0, z1):
-    r = af / np.sqrt(3)                       # corner radius
-    pts = [(r*np.cos(np.radians(60*i)), r*np.sin(np.radians(60*i))) for i in range(6)]
-    m = trimesh.creation.extrude_polygon(Polygon(pts), z1 - z0)
-    m.apply_translation([0, 0, z0])
-    return m
-
-def revolve(profile, sections=96):
-    m = trimesh.creation.revolve(np.array(profile, float), sections=sections)
-    if m.volume < 0:                       # profile wound the other way
-        m.invert()
-    return m
 
 def cyl(r, z0, z1, sections=96):
     m = trimesh.creation.cylinder(radius=r, height=z1 - z0, sections=sections)
@@ -41,39 +27,17 @@ def box(x0, x1, y0, y1, z0, z1):
 
 U = lambda *a: trimesh.boolean.union(list(a), engine=E)
 D = lambda a, *b: trimesh.boolean.difference([a, *b], engine=E)
-I = lambda *a: trimesh.boolean.intersection(list(a), engine=E)
 
-HEX_AF, HEX_LEN = 10.0, 10.5        # stub on auger (cat feeder: 10 AF); long enough to clear the 3.1 mm support cone
-CONE_R = 9.0                        # 45 deg support cone under the disc (printability)
-TIP_CH = 0.7
+BOSS_R, BOSS_H = 11.5, 5.5      # disc radius is 12.6
+SLOT_W, SLOT_D = 7.5, 5.0       # cat feeder horn slot
+RELIEF_R, RELIEF_D = 5.5, 6.0   # horn screw head pocket (0.5 mm into the disc)
 
-# ---- 1. Auger with hex drive stub --------------------------------------
 auger = trimesh.load(f'{src}/Auger.stl')
-corner = HEX_AF / np.sqrt(3)
-hexs = hex_prism(HEX_AF, -HEX_LEN, 0.3)
-# chamfer the tip: intersect with a revolved profile that bevels the end
-bevel = revolve([[0, -HEX_LEN], [corner - 0.0 - TIP_CH + 0.0, -HEX_LEN],
-                 [corner + 0.05, -HEX_LEN + TIP_CH], [corner + 0.05, 0.3], [0, 0.3]])
-hexs = I(hexs, bevel)
-cone_h = CONE_R - (corner + 0.1)
-cone = revolve([[0, 0.3], [CONE_R, 0.3], [CONE_R, 0], [corner + 0.1, -cone_h], [0, -cone_h]])
-auger_servo = U(auger, hexs, cone)
+boss = cyl(BOSS_R, -BOSS_H, 0.3)
+slots = [box(-21, 21, -SLOT_W/2, SLOT_W/2, -BOSS_H - 1, -BOSS_H + SLOT_D),
+         box(-SLOT_W/2, SLOT_W/2, -21, 21, -BOSS_H - 1, -BOSS_H + SLOT_D)]
+relief = cyl(RELIEF_R, -BOSS_H - 1, -BOSS_H + RELIEF_D, 48)
+auger_servo = D(U(auger, boss), *slots, relief)
 auger_servo.export(f'{out}/Auger_servo.stl')
-
-# ---- 2. Servo coupler (cat-feeder style, no magnets) --------------------
-# local frame: Z=0 is the servo-horn face (print that face down)
-OD, H = 30.0, 12.0
-body = cyl(OD / 2, 0, H)
-hex_bore = hex_prism(10.4, -1, H + 1)
-slots = [box(-21, 21, -3.75, 3.75, -1, 5), box(-3.75, 3.75, -21, 21, -1, 5)]
-relief = cyl(5.5, -1, 6.5, 48)
-coupler = D(body, hex_bore, relief, *slots)
-coupler.export(f'{out}/Servo_coupler.stl')
-
-# ---- 3. (unused: the flap cover is left as designed) hole for the stub/cone -------------------
-cover = trimesh.load(f'{src}/tampa_da_tampa.stl')
-hole = cyl(9.8, -6, 3, 96)
-cover_servo = D(cover, hole)
-
-for n, m in [('Auger_servo', auger_servo), ('Servo_coupler', coupler)]:
-    print(n, 'watertight', m.is_watertight, 'vol %.0f' % m.volume, 'bounds', m.bounds.round(2).tolist())
+m = auger_servo
+print('Auger_servo watertight', m.is_watertight, 'vol %.0f' % m.volume, 'bounds', m.bounds.round(2).tolist())
