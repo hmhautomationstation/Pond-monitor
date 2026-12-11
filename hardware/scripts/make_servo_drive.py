@@ -2,7 +2,7 @@
 """Generate the servo-drive parts for the pond feeder auger.
 
 Inputs : hardware/printables/Auger.stl, tampa_da_tampa.stl (unchanged originals)
-Outputs: Auger_servo.stl, Servo_coupler.stl, tampa_da_tampa_servo.stl
+Outputs: Auger_servo.stl, Servo_coupler.stl
 
 Drive interface copies the cat-feeder project so parts are interchangeable:
   hex stub 10 mm across flats on the auger, coupler hex bore 10.4 mm AF,
@@ -70,11 +70,10 @@ relief = cyl(5.5, -1, 6.5, 48)
 coupler = D(body, hex_bore, relief, *slots)
 coupler.export(f'{out}/Servo_coupler.stl')
 
-# ---- 3. Rear cover plate with a hole for the stub/cone -------------------
+# ---- 3. (unused: the flap cover is left as designed) hole for the stub/cone -------------------
 cover = trimesh.load(f'{src}/tampa_da_tampa.stl')
 hole = cyl(9.8, -6, 3, 96)
 cover_servo = D(cover, hole)
-cover_servo.export(f'{out}/tampa_da_tampa_servo.stl')
 
-for n, m in [('Auger_servo', auger_servo), ('Servo_coupler', coupler), ('tampa_da_tampa_servo', cover_servo)]:
+for n, m in [('Auger_servo', auger_servo), ('Servo_coupler', coupler)]:
     print(n, 'watertight', m.is_watertight, 'vol %.0f' % m.volume, 'bounds', m.bounds.round(2).tolist())

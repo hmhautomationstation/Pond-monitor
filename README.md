@@ -45,13 +45,12 @@ There is **no password** (same as the cat feeder), so keep it on your LAN and do
 
 ## Servo auger drive (hardware/printables)
 
-The original auger had no servo connection, so these parts adapt it to the FS90R using the same drive train as the cat feeder (servo horn, coupler, hex stub). The original STLs are untouched. `hardware/scripts/make_servo_drive.py` regenerates the new ones (needs `trimesh`, `manifold3d`, `numpy`).
+The original auger had no servo connection, so these parts adapt it to the FS90R using the same drive train as the cat feeder (servo horn, coupler, hex stub). The original STLs are untouched, including the `tampa_da_tampa.stl` flap. `hardware/scripts/make_servo_drive.py` regenerates the new ones (needs `trimesh`, `manifold3d`, `numpy`).
 
 | File | What it is |
 |---|---|
 | `Auger_servo.stl` | Original auger plus a 10 mm across-flats hex stub, 10.5 mm long, with a 45 degree support cone |
 | `Servo_coupler.stl` | Hex bore 10.4 mm AF on the auger stub; two crossed 7.5 mm slots for the servo horn (2-arm or cross horn); no magnets |
-| `tampa_da_tampa_servo.stl` | Original cover plate with a 19.6 mm centre hole for the stub |
 
 Print notes: PETG. Print the auger standing on the hex stub with a brim and slow outer walls (as for the cat feeder), and the coupler horn-face down. The parts are checked for no overlap in a computed assembly, but the original files have no assembly positions, so a test fit is needed. **No servo mount is included.** The old `Motor_bracket.stl` is for a DC motor and does not suit the FS90R.
 
